@@ -1570,6 +1570,24 @@ function getConjugationFunctionUrl() {
   return config.supabaseUrl ? `${config.supabaseUrl}/functions/v1/validate-conjugation` : '';
 }
 
+async function requestConjugationTranslation(paragraph) {
+  const config = window.FLASHCARDS_CONFIG || {};
+  const response = await fetch(getConjugationFunctionUrl(), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: config.supabaseAnonKey,
+      Authorization: `Bearer ${config.supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ mode: 'translate', paragraph }),
+  });
+  const result = await response.json();
+  if (!response.ok || result.error || !result.translation) {
+    throw new Error(result.error || 'No translation returned.');
+  }
+  return result.translation;
+}
+
 async function requestConjugationExercise() {
   const config = window.FLASHCARDS_CONFIG || {};
   const allWordIds = currentCards.map((card) => card.front);
@@ -1607,19 +1625,6 @@ async function requestConjugationExercise() {
   usedWords[currentSetId] = [...new Set([...(usedWords[currentSetId] || []), ...words.map((word) => word.infinitive)])]
     .filter((word) => allWordIds.includes(word));
   saveConjugationUsedWords(usedWords);
-  if (!result.translation && result.paragraph) {
-    const translationResponse = await fetch(getConjugationFunctionUrl(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: config.supabaseAnonKey,
-        Authorization: `Bearer ${config.supabaseAnonKey}`,
-      },
-      body: JSON.stringify({ mode: 'translate', paragraph: result.paragraph }),
-    });
-    const translationResult = await translationResponse.json();
-    result.translation = translationResult.translation || '';
-  }
   return result;
 }
 
@@ -1646,7 +1651,7 @@ function renderConjugationParagraph() {
   });
 
   conjugationGameTitle.textContent = conjugationExercise.title || 'Fill in the paragraph';
-  conjugationGameEnglish.textContent = conjugationExercise.translation || 'English translation is not available for this paragraph.';
+  conjugationGameEnglish.textContent = conjugationExercise.translation || '';
   conjugationGameSentence.innerHTML = paragraphHtml;
   updateConjugationSubmitState();
   const activeInput = conjugationGameSentence.querySelector(`[data-blank-index="${conjugationBlankIndex}"]`);
@@ -2152,6 +2157,18 @@ if (conjugationEnglishToggle && conjugationGameEnglish) {
   conjugationEnglishToggle.addEventListener('click', () => {
     const isHidden = conjugationGameEnglish.classList.toggle('hidden');
     conjugationEnglishToggle.textContent = isHidden ? 'English' : 'Hide English';
+    // The translation is only requested (and paid for) the first time it is shown.
+    if (isHidden || !conjugationExercise || conjugationExercise.translation) return;
+    const exercise = conjugationExercise;
+    conjugationGameEnglish.textContent = 'Translating...';
+    requestConjugationTranslation(exercise.paragraph)
+      .then((translation) => { exercise.translation = translation; })
+      .catch(() => {})
+      .finally(() => {
+        if (conjugationExercise === exercise) {
+          conjugationGameEnglish.textContent = exercise.translation || 'English translation is not available for this paragraph.';
+        }
+      });
   });
 }
 

@@ -163,7 +163,7 @@ Open a set and pick a mode.
 
 - **Study:** flashcards. Tap to flip, move to the next card, and tap the speaker to hear the word. Audio comes from Google Translate text-to-speech. If that fails, the browser's built-in speech is used, and as a last resort Google Translate opens in a new tab.
 - **Word writing:** you see the English meaning and an example sentence, and type the Ukrainian word. Wrong words are re-queued so you see them again. Progress is saved so you can resume later, and a results screen lists your mistakes.
-- **AI paragraph (fill in the blanks):** the app sends up to 10 words from the set to the Edge Function, which asks Gemini to write a short Ukrainian paragraph with a blank for each word. You type the correct inflected or conjugated form in each blank. Answers are checked in the browser against the answer and alternatives Gemini returned. An English translation can be toggled on. Words already used are skipped until the whole set has been covered.
+- **AI paragraph (fill in the blanks):** the app sends up to 10 words from the set to the Edge Function, which asks Gemini to write a short Ukrainian paragraph with a blank for each word. You type the correct inflected or conjugated form in each blank. Answers are checked in the browser against the answer and alternatives Gemini returned. The English translation is requested (using `translate`) only the first time you tap the English button. Words already used are skipped until the whole set has been covered.
 - **Matching (smash) game:** 10 rounds. You get a word in English or Ukrainian (toggle in settings) and tap the matching word in a grid of choices. The score is your total time plus 2 seconds for every wrong tap. The best time is stored per user.
 
 ## Sync and accounts
@@ -180,15 +180,15 @@ Anyone who types the same username gets the same data, so pick something hard to
 
 ## AI paragraph game (Supabase Edge Function)
 
-`supabase/functions/validate-conjugation/index.ts` is a Deno function that wraps the Google Gemini API (model `gemini-3.6-flash`, JSON output, temperature 0.3). It accepts a JSON `POST` with a `mode`:
+`supabase/functions/validate-conjugation/index.ts` is a Deno function that wraps the Google Gemini API (model `gemini-3.6-flash`, JSON output, temperature 0.3, thinking set to minimal and output capped, to keep cost low). It accepts a JSON `POST` with a `mode`:
 
 | `mode` | Input | Output |
 | --- | --- | --- |
-| `generate` | `words`: up to 10 items of `{ infinitive, meaning, context }` | `{ title, paragraph, translation, blanks: [{ index, infinitive, answer, alternatives, grammar }] }` |
+| `generate` | `words`: up to 10 items of `{ infinitive, meaning, context }` | `{ paragraph, blanks: [{ index, infinitive, answer, alternatives }] }` |
 | `translate` | `paragraph` | `{ translation }` |
 | anything else | `sentence`, `infinitive`, `typedAnswer`, `grammar` | `{ correct, correctedAnswer, explanation, grammarNote, confidence }` |
 
-The current app uses `generate` and `translate`. The last mode (AI answer validation) is still in the function but the browser now checks answers itself.
+The current app uses `generate` and `translate`. Each costs a fraction of a cent, and the prompt is kept short for that reason. The last mode (AI answer validation) is still in the function but the browser now checks answers itself.
 
 Requests from the app go to `<supabaseUrl>/functions/v1/validate-conjugation`, sending the public anon key in the `apikey` and `Authorization` headers.
 

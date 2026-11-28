@@ -2133,9 +2133,11 @@ function findSpeechVoice(language) {
   const wanted = language.toLowerCase();
   const prefix = wanted.slice(0, 2);
   const normalized = (voice) => String(voice.lang || '').toLowerCase().replace('_', '-');
-  return speechVoices.find((voice) => normalized(voice) === wanted)
-    || speechVoices.find((voice) => normalized(voice).startsWith(prefix))
-    || null;
+  const matches = speechVoices.filter((voice) => normalized(voice).startsWith(prefix));
+  // Prefer an exact locale match, then the higher-quality "Premium" or "Enhanced" downloads.
+  const quality = (voice) => (/premium/i.test(voice.name) ? 2 : /enhanced/i.test(voice.name) ? 1 : 0);
+  const rank = (voice) => (normalized(voice) === wanted ? 10 : 0) + quality(voice);
+  return matches.sort((a, b) => rank(b) - rank(a))[0] || null;
 }
 
 function speakText(text, language = 'uk-UA') {

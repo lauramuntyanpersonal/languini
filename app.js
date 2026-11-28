@@ -2364,6 +2364,16 @@ function schedulePrefetchWordAudio() {
   audioPrefetchTimer = window.setTimeout(prefetchMissingWordAudio, 800);
 }
 
+function showSpeakButtonMessage(message) {
+  if (!speakButton) return;
+  speakButton.textContent = message;
+  window.setTimeout(() => {
+    if (speakButton.textContent === message) speakButton.textContent = speakButtonLabel;
+  }, 3000);
+}
+
+// Only the Gemini voice is used for Ukrainian. If it cannot be loaded the button says so, because
+// quietly switching to the much poorer device voice just made the same word sound different each time.
 async function speakUkrainianWithCloudVoice(text) {
   const cleanText = audioText(text);
   if (!cleanText) return;
@@ -2371,15 +2381,8 @@ async function speakUkrainianWithCloudVoice(text) {
   const requestId = speakRequestId + 1;
   speakRequestId = requestId;
   unlockCloudAudio();
-  // iOS only lets speech start from a tap, so also "touch" the speech engine now. That keeps the
-  // device-voice fallback audible if the cloud voice fails after the network request.
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-    const primer = new SpeechSynthesisUtterance(' ');
-    primer.volume = 0;
-    window.speechSynthesis.speak(primer);
-  }
 
+  let failureMessage = '';
   try {
     let clip = await readCachedClip(audioKey(cleanText));
     if (!clip) {
@@ -2388,7 +2391,12 @@ async function speakUkrainianWithCloudVoice(text) {
         speakButton.disabled = true;
         speakButton.textContent = 'Loading...';
       }
-      clip = await fetchAndCacheClip(cleanText);
+      try {
+        clip = await fetchAndCacheClip(cleanText);
+      } catch (error) {
+        await new Promise((resolve) => window.setTimeout(resolve, 600));
+        clip = await fetchAndCacheClip(cleanText);
+      }
     }
     if (requestId !== speakRequestId) return;
     const clipUrl = URL.createObjectURL(clip);
@@ -2396,12 +2404,14 @@ async function speakUkrainianWithCloudVoice(text) {
     cloudAudio.onended = () => URL.revokeObjectURL(clipUrl);
     await cloudAudio.play();
   } catch (error) {
-    // If the cloud voice is unavailable (offline, out of credit, blocked), use the device voice.
-    if (requestId === speakRequestId) speakText(cleanText, 'uk-UA');
+    failureMessage = error && error.name === 'NotAllowedError'
+      ? '🔊 Tap again to play'
+      : '🔊 Could not load, tap to retry';
   } finally {
     if (speakButton) {
       speakButton.disabled = false;
       speakButton.textContent = speakButtonLabel;
+      if (failureMessage && requestId === speakRequestId) showSpeakButtonMessage(failureMessage);
     }
   }
 }

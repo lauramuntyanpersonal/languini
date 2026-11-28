@@ -219,7 +219,7 @@ The speaker button (**Hear it**) on a flashcard works like this:
 - **Saved on the device:** each clip is stored in the browser's IndexedDB (`languini-audio`), so a word is generated and paid for once per device. Replays, and the same word in other sets, cost nothing and work offline. Each device keeps its own clips, so a second device generates its own copy of every word (about $0.15 per 500 words), and clearing a site's data removes its clips.
 - **Cost:** about 25 audio tokens per second of audio at $9 per 1M tokens until 31 Dec 2026 ($18 from 1 Jan 2027), so roughly $0.0003 per word. A 500-word list costs about $0.15 once.
 - **If a clip is not ready:** tapping the speaker for a word that has no saved clip yet (for example one just added) generates it on the spot and the button briefly shows "Loading...".
-- **Fallback:** if the cloud voice fails (offline, out of credit, an error), the app speaks with the device's built-in voice instead, so the button is never silent. The background generation stops after a few failures in a row rather than retrying endlessly, and tries again the next time words change or the app opens.
+- **No device-voice fallback for Ukrainian:** if the cloud voice cannot be loaded (offline, out of credit, an error), the speaker button shows "Could not load, tap to retry" instead of switching to the poorer built-in voice, so a word never sounds different from one tap to the next. If the browser blocks playback, it shows "Tap again to play" and the next tap plays the saved clip. The background generation stops after a few failures in a row rather than retrying endlessly, and tries again the next time words change or the app opens.
 - **Why not only the device voice:** Safari on iPhone only passes the low-quality "compact" voice to websites, even when a better Enhanced voice is installed, so the built-in Ukrainian voice sounds poor.
 
 Not yet confirmed: Google's documentation does not list Ukrainian in the model's language table, although the model detects the input language automatically. If the pronunciation sounds wrong, that is the likely cause.
@@ -296,7 +296,7 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 - **The free Supabase project pauses itself.** Free Supabase projects are paused after about a week without activity. While paused, sync and the AI paragraph game fail and the project address stops responding, so it can look as if the project was deleted. Restore it from the Supabase dashboard (Restore project); the data is kept. Opening the app and syncing at least once a week prevents the pause.
 - **Last write wins.** If two devices change data at the same time, the later sync overwrites the earlier one.
 - **Storage is per web address.** Moving the site or renaming the repository starts devices with empty local data.
-- **Pronunciation needs the Edge Function and Gemini credit.** If either is unavailable the app falls back to the device voice, which may sound poor for Ukrainian. The old Google Translate audio endpoint stopped working (it now returns 404), so it was removed.
+- **Pronunciation needs the Edge Function and Gemini credit.** If either is unavailable, Ukrainian words without a saved clip cannot be played (the English side still uses the device voice). The old Google Translate audio endpoint stopped working (it now returns 404), so it was removed.
 
 ## Troubleshooting
 
@@ -307,4 +307,4 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 | "Cloud read failed (401/403)" or "Cloud save failed" | The anon key in `config.js` is wrong, or the table or its policy is missing. Re-run `supabase-schema.sql`. |
 | AI paragraph game errors | Check that the function is deployed and `GEMINI_API_KEY` is set. Look at the function logs in the Supabase dashboard. |
 | Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in the page header. |
-| No audio, or it sounds like the basic phone voice | Check the phone is not on silent. The basic voice means the cloud voice failed, so check that the Edge Function is deployed with the `speak` mode and `GEMINI_API_KEY` is set, and that your Gemini credit is not used up. Check the function logs in the Supabase dashboard. |
+| No audio, or the speaker button says "Could not load, tap to retry" | Check the phone is not on silent and is online. If it keeps failing, check that the Edge Function is deployed with the `speak` mode, that `GEMINI_API_KEY` is set, and that your Gemini credit is not used up. Check the function logs in the Supabase dashboard. |

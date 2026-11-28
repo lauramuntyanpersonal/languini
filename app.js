@@ -2135,7 +2135,9 @@ function findSpeechVoice(language) {
   const normalized = (voice) => String(voice.lang || '').toLowerCase().replace('_', '-');
   const matches = speechVoices.filter((voice) => normalized(voice).startsWith(prefix));
   // Prefer an exact locale match, then the higher-quality "Premium" or "Enhanced" downloads.
-  const quality = (voice) => (/premium/i.test(voice.name) ? 2 : /enhanced/i.test(voice.name) ? 1 : 0);
+  // Apple marks the quality in the voice id (for example com.apple.voice.enhanced.uk-UA.Lesya) as well as the name.
+  const label = (voice) => `${voice.name} ${voice.voiceURI || ''}`;
+  const quality = (voice) => (/premium/i.test(label(voice)) ? 2 : /enhanced/i.test(label(voice)) ? 1 : 0);
   const rank = (voice) => (normalized(voice) === wanted ? 10 : 0) + quality(voice);
   return matches.sort((a, b) => rank(b) - rank(a))[0] || null;
 }
@@ -2147,9 +2149,9 @@ function showVoiceInfo(language, voice, outcome) {
   const prefix = language.slice(0, 2).toLowerCase();
   const available = speechVoices
     .filter((item) => String(item.lang || '').toLowerCase().startsWith(prefix))
-    .map((item) => item.name);
+    .map((item) => `${item.name} [${item.voiceURI || 'no id'}]`);
   info.textContent = `${outcome} `
-    + `Voice used: ${voice ? `${voice.name} (${voice.lang})` : 'none chosen'}. `
+    + `Voice used: ${voice ? `${voice.name} (${voice.lang}) [${voice.voiceURI || 'no id'}]` : 'none chosen'}. `
     + `Voices the browser offers for ${prefix}: ${available.length ? available.join(', ') : 'none'}. `
     + `Total voices: ${speechVoices.length}.`;
 }

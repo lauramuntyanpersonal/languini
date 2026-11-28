@@ -2140,6 +2140,19 @@ function findSpeechVoice(language) {
   return matches.sort((a, b) => rank(b) - rank(a))[0] || null;
 }
 
+// Temporary diagnostic: shows which speech voice the Hear it button used and which ones the device offers.
+function showVoiceInfo(language, voice) {
+  const info = document.getElementById('voice-info');
+  if (!info) return;
+  const prefix = language.slice(0, 2).toLowerCase();
+  const available = speechVoices
+    .filter((item) => String(item.lang || '').toLowerCase().startsWith(prefix))
+    .map((item) => item.name);
+  info.textContent = `Voice used: ${voice ? `${voice.name} (${voice.lang})` : 'device default'}. `
+    + `Voices the browser offers for ${prefix}: ${available.length ? available.join(', ') : 'none'}. `
+    + `Total voices: ${speechVoices.length}.`;
+}
+
 function speakText(text, language = 'uk-UA') {
   if (!text) return;
 
@@ -2161,6 +2174,7 @@ function speakText(text, language = 'uk-UA') {
     return;
   }
 
+  showVoiceInfo(language, voice);
   const utterance = new SpeechSynthesisUtterance(cleanText);
   utterance.lang = voice ? voice.lang : language;
   if (voice) utterance.voice = voice;

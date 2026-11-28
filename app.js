@@ -846,7 +846,6 @@ function renderWordList() {
               <label><span>Meaning</span><input name="back" type="text" maxlength="120" value="${escapeHtml(word.back)}" required lang="en-US" /></label>
               <label><span>Context sentence</span><input name="phrase" type="text" maxlength="200" value="${escapeHtml(word.phrase)}" lang="uk-UA" autocapitalize="sentences" autocorrect="off" /></label>
               <label><span>Sentence translation</span><input name="phrase_translation" type="text" maxlength="200" value="${escapeHtml(word.phrase_translation)}" lang="en-US" /></label>
-              <label><span>Note</span><input name="note" type="text" maxlength="200" value="${escapeHtml(word.note)}" /></label>
               <div class="word-edit-actions">
                 <button type="submit" class="mini">Save</button>
                 <button type="button" class="ghost mini word-edit-cancel">Cancel</button>
@@ -921,7 +920,6 @@ function renderWordList() {
         back: field('back'),
         phrase: field('phrase'),
         phrase_translation: field('phrase_translation'),
-        note: field('note'),
       };
       if (!values.front || !values.back) {
         showStatus('Please enter both a word and its meaning.', 'error');

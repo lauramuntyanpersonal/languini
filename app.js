@@ -314,6 +314,7 @@ async function syncUserDataFromCloud() {
     localStorage.setItem(getScopedKey(STORAGE_KEY), JSON.stringify(Array.isArray(data.sets) ? data.sets : []));
     localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify(data.contextProgress || {}));
     localStorage.setItem(getScopedKey(CONJUGATION_USED_WORDS_KEY), JSON.stringify(data.conjugationUsedWords || {}));
+    schedulePrefetchWordAudio();
 
     return data;
   } catch (error) {
@@ -406,6 +407,7 @@ function saveWordBank(words) {
   if (getCloudConfig()) {
     syncUserDataToCloud();
   }
+  schedulePrefetchWordAudio();
 }
 
 function mergeUniqueWordEntries(existingItems, incomingItems) {
@@ -664,6 +666,7 @@ function persistWordsAndSets(words, sets) {
   localStorage.setItem(getScopedKey(WORD_BANK_KEY), JSON.stringify(words));
   localStorage.setItem(getScopedKey(STORAGE_KEY), JSON.stringify(sets));
   if (getCloudConfig()) syncUserDataToCloud();
+  schedulePrefetchWordAudio();
 }
 
 function deleteWordsByKeys(keys) {
@@ -2173,8 +2176,9 @@ function speakText(text, language = 'uk-UA') {
   window.speechSynthesis.speak(utterance);
 }
 
-// Ukrainian pronunciation comes from Gemini text-to-speech through the Edge Function. Each clip is
-// saved on the device after the first play, so a word is only ever paid for once.
+// Ukrainian pronunciation comes from Gemini text-to-speech through the Edge Function. A clip is
+// generated in the background when a word enters the word bank and saved on the device, so tapping
+// Hear it just plays the saved clip. A word is only ever generated once per device.
 const AUDIO_DB_NAME = 'languini-audio';
 const AUDIO_STORE = 'clips';
 const AUDIO_CACHE_VERSION = 'v1';
@@ -2183,6 +2187,22 @@ const speakButtonLabel = speakButton ? speakButton.textContent : '';
 let cloudAudio = null;
 let speakRequestId = 0;
 let audioDbPromise = null;
+const audioInflight = new Map();
+const audioPrefetchQueue = [];
+const audioPrefetchQueued = new Set();
+const AUDIO_PREFETCH_WORKERS = 3;
+const AUDIO_PREFETCH_MAX_FAILURES = 3;
+let audioPrefetchWorkers = 0;
+let audioPrefetchFailures = 0;
+let audioPrefetchTimer = null;
+
+function audioText(text) {
+  return String(text || '').trim().slice(0, 200);
+}
+
+function audioKey(text) {
+  return `${AUDIO_CACHE_VERSION}|uk|${text}`;
+}
 
 function openAudioDb() {
   if (!audioDbPromise) {
@@ -2203,6 +2223,16 @@ async function readCachedClip(key) {
   return new Promise((resolve) => {
     const request = db.transaction(AUDIO_STORE).objectStore(AUDIO_STORE).get(key);
     request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => resolve(null);
+  });
+}
+
+async function readCachedKeys() {
+  const db = await openAudioDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const request = db.transaction(AUDIO_STORE).objectStore(AUDIO_STORE).getAllKeys();
+    request.onsuccess = () => resolve(new Set(request.result));
     request.onerror = () => resolve(null);
   });
 }
@@ -2273,8 +2303,69 @@ function unlockCloudAudio() {
   cloudAudio.play().catch(() => {});
 }
 
+// Generates a clip once, even if the background queue and a tap ask for the same word together.
+function fetchAndCacheClip(text) {
+  const key = audioKey(text);
+  if (!audioInflight.has(key)) {
+    const promise = fetchCloudClip(text)
+      .then(async (clip) => {
+        await saveCachedClip(key, clip);
+        return clip;
+      })
+      .finally(() => audioInflight.delete(key));
+    audioInflight.set(key, promise);
+  }
+  return audioInflight.get(key);
+}
+
+async function runAudioPrefetchWorker() {
+  while (audioPrefetchQueue.length && audioPrefetchFailures < AUDIO_PREFETCH_MAX_FAILURES) {
+    const text = audioPrefetchQueue.shift();
+    try {
+      if (!(await readCachedClip(audioKey(text)))) await fetchAndCacheClip(text);
+      audioPrefetchFailures = 0;
+    } catch (error) {
+      audioPrefetchFailures += 1;
+    } finally {
+      audioPrefetchQueued.delete(text);
+    }
+  }
+
+  audioPrefetchWorkers -= 1;
+  if (audioPrefetchWorkers === 0) {
+    // After repeated failures (offline, out of credit) stop; the next change or app open tries again.
+    audioPrefetchQueue.length = 0;
+    audioPrefetchQueued.clear();
+    audioPrefetchFailures = 0;
+  }
+}
+
+// Queues a pronunciation clip for every word in the word bank that does not have one yet.
+async function prefetchMissingWordAudio() {
+  if (!getConjugationFunctionUrl() || navigator.onLine === false) return;
+  const savedKeys = await readCachedKeys();
+  if (!savedKeys) return; // Without a place to save clips, generating them would be wasted spend.
+
+  readWordBank().forEach((word) => {
+    const text = audioText(word.front);
+    if (!text || audioPrefetchQueued.has(text) || savedKeys.has(audioKey(text))) return;
+    audioPrefetchQueued.add(text);
+    audioPrefetchQueue.push(text);
+  });
+
+  while (audioPrefetchWorkers < AUDIO_PREFETCH_WORKERS && audioPrefetchWorkers < audioPrefetchQueue.length) {
+    audioPrefetchWorkers += 1;
+    runAudioPrefetchWorker();
+  }
+}
+
+function schedulePrefetchWordAudio() {
+  window.clearTimeout(audioPrefetchTimer);
+  audioPrefetchTimer = window.setTimeout(prefetchMissingWordAudio, 800);
+}
+
 async function speakUkrainianWithCloudVoice(text) {
-  const cleanText = String(text || '').trim();
+  const cleanText = audioText(text);
   if (!cleanText) return;
 
   const requestId = speakRequestId + 1;
@@ -2288,17 +2379,16 @@ async function speakUkrainianWithCloudVoice(text) {
     primer.volume = 0;
     window.speechSynthesis.speak(primer);
   }
-  if (speakButton) {
-    speakButton.disabled = true;
-    speakButton.textContent = 'Loading...';
-  }
 
   try {
-    const key = `${AUDIO_CACHE_VERSION}|uk|${cleanText}`;
-    let clip = await readCachedClip(key);
+    let clip = await readCachedClip(audioKey(cleanText));
     if (!clip) {
-      clip = await fetchCloudClip(cleanText);
-      saveCachedClip(key, clip);
+      // Only reached for a word whose clip is not ready yet.
+      if (speakButton) {
+        speakButton.disabled = true;
+        speakButton.textContent = 'Loading...';
+      }
+      clip = await fetchAndCacheClip(cleanText);
     }
     if (requestId !== speakRequestId) return;
     const clipUrl = URL.createObjectURL(clip);
@@ -2785,6 +2875,7 @@ if (setBuilderList) {
 removeLegacyDemoSetsFromStorage();
 updateUsernameStatus();
 ensureUsernamePrompt();
+schedulePrefetchWordAudio();
 if (getCloudConfig()) {
   syncUserDataFromCloud().then(() => {
     renderWordList();

@@ -214,10 +214,12 @@ If the function returns `GEMINI_API_KEY is not configured`, the secret is missin
 The speaker button (**Hear it**) on a flashcard works like this:
 
 - **Ukrainian side:** the app asks the Edge Function (`speak` mode) to generate the word with Gemini text-to-speech (`gemini-3.8-flash-tts`, voice `Sulafat`, a clear and unhurried style). The app plays the returned WAV clip.
+- **Generated when the word is added:** as soon as words enter the word bank (upload, Add word, editing a word's Ukrainian text, or syncing words from the cloud), the app generates their clips in the background, three at a time. Tapping the speaker then just plays the saved clip, with no waiting. When the app opens it also checks for any word that is still missing a clip (for example if you closed the app during a big upload) and generates those.
 - **English side:** the device's built-in voice, which sounds fine for English.
-- **Saved on the device:** each clip is stored in the browser's IndexedDB (`languini-audio`) after the first play, so a word is generated and paid for once. Replays, and the same word in other sets, cost nothing and work offline. Each device keeps its own clips, and clearing the site's data removes them.
+- **Saved on the device:** each clip is stored in the browser's IndexedDB (`languini-audio`), so a word is generated and paid for once per device. Replays, and the same word in other sets, cost nothing and work offline. Each device keeps its own clips, so a second device generates its own copy of every word (about $0.15 per 500 words), and clearing a site's data removes its clips.
 - **Cost:** about 25 audio tokens per second of audio at $9 per 1M tokens until 31 Dec 2026 ($18 from 1 Jan 2027), so roughly $0.0003 per word. A 500-word list costs about $0.15 once.
-- **Fallback:** if the cloud voice fails (offline, out of credit, an error), the app speaks with the device's built-in voice instead, so the button is never silent.
+- **If a clip is not ready:** tapping the speaker for a word that has no saved clip yet (for example one just added) generates it on the spot and the button briefly shows "Loading...".
+- **Fallback:** if the cloud voice fails (offline, out of credit, an error), the app speaks with the device's built-in voice instead, so the button is never silent. The background generation stops after a few failures in a row rather than retrying endlessly, and tries again the next time words change or the app opens.
 - **Why not only the device voice:** Safari on iPhone only passes the low-quality "compact" voice to websites, even when a better Enhanced voice is installed, so the built-in Ukrainian voice sounds poor.
 
 Not yet confirmed: Google's documentation does not list Ukrainian in the model's language table, although the model detects the input language automatically. If the pronunciation sounds wrong, that is the likely cause.

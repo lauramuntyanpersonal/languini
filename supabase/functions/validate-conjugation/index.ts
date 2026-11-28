@@ -39,6 +39,44 @@ async function askGemini(prompt: string, apiKey: string, maxOutputTokens = 1200)
   return JSON.parse(text);
 }
 
+// Spoken pronunciation for a flashcard word. Returns the audio as a base64 WAV (24 kHz, mono).
+const TTS_MODEL = "gemini-3.8-flash-tts";
+const TTS_VOICE = "Sulafat";
+const TTS_MAX_CHARS = 200;
+
+async function speakWithGemini(text: string, apiKey: string) {
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+    body: JSON.stringify({
+      model: TTS_MODEL,
+      input: [{
+        type: "user_input",
+        content: [{
+          type: "text",
+          text,
+          annotations: [{ type: "speech_metadata", style: "clear and unhurried, for a language learner" }],
+        }],
+      }],
+      response_format: { type: "audio", mime_type: "audio/wav" },
+      generation_config: { speech_config: [{ voice: TTS_VOICE }] },
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+
+  const data = await response.json();
+  const clips = (data.steps || [])
+    .filter((step: { type?: string }) => step.type === "model_output")
+    .flatMap((step: { content?: { type?: string; data?: string }[] }) => step.content || [])
+    .filter((part: { type?: string; data?: string }) => part.type === "audio" && part.data);
+  const audio = clips[clips.length - 1]?.data;
+  if (!audio) throw new Error("Gemini returned no audio");
+  return { audio, mimeType: "audio/wav" };
+}
+
 Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -66,6 +104,13 @@ Rules:
 `;
       const exercise = await askGemini(prompt, apiKey, 900);
       return new Response(JSON.stringify(exercise), { headers: jsonHeaders });
+    }
+
+    if (body.mode === "speak") {
+      const text = String(body.text || "").trim().slice(0, TTS_MAX_CHARS);
+      if (!text) throw new Error("No text to speak");
+      const clip = await speakWithGemini(text, apiKey);
+      return new Response(JSON.stringify(clip), { headers: jsonHeaders });
     }
 
     if (body.mode === "translate") {

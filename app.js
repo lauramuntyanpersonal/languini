@@ -844,6 +844,7 @@ function renderWordList() {
               <label><span>Meaning</span><input name="back" type="text" maxlength="120" value="${escapeHtml(word.back)}" required lang="en-US" /></label>
               <label><span>Context sentence</span><input name="phrase" type="text" maxlength="200" value="${escapeHtml(word.phrase)}" lang="uk-UA" autocapitalize="sentences" autocorrect="off" /></label>
               <label><span>Sentence translation</span><input name="phrase_translation" type="text" maxlength="200" value="${escapeHtml(word.phrase_translation)}" lang="en-US" /></label>
+              <label><span>Note</span><input name="note" type="text" maxlength="200" value="${escapeHtml(word.note)}" placeholder="e.g. noun, pronoun, verb" /></label>
               <div class="word-edit-actions">
                 <button type="submit" class="mini">Save</button>
                 <button type="button" class="ghost mini word-edit-cancel">Cancel</button>
@@ -918,6 +919,7 @@ function renderWordList() {
         back: field('back'),
         phrase: field('phrase'),
         phrase_translation: field('phrase_translation'),
+        note: field('note'),
       };
       if (!values.front || !values.back) {
         showStatus('Please enter both a word and its meaning.', 'error');
@@ -2142,20 +2144,6 @@ function findSpeechVoice(language) {
   return matches.sort((a, b) => rank(b) - rank(a))[0] || null;
 }
 
-// Temporary diagnostic: shows which speech voice the Hear it button used and which ones the device offers.
-function showVoiceInfo(language, voice, outcome) {
-  const info = document.getElementById('voice-info');
-  if (!info) return;
-  const prefix = language.slice(0, 2).toLowerCase();
-  const available = speechVoices
-    .filter((item) => String(item.lang || '').toLowerCase().startsWith(prefix))
-    .map((item) => `${item.name} [${item.voiceURI || 'no id'}]`);
-  info.textContent = `${outcome} `
-    + `Voice used: ${voice ? `${voice.name} (${voice.lang}) [${voice.voiceURI || 'no id'}]` : 'none chosen'}. `
-    + `Voices the browser offers for ${prefix}: ${available.length ? available.join(', ') : 'none'}. `
-    + `Total voices: ${speechVoices.length}.`;
-}
-
 function speakText(text, language = 'uk-UA') {
   if (!text) return;
 
@@ -2163,7 +2151,6 @@ function speakText(text, language = 'uk-UA') {
   if (!cleanText) return;
 
   if (!('speechSynthesis' in window)) {
-    showVoiceInfo(language, null, 'This browser has no speech support, so Google Translate was opened.');
     openGoogleTranslateText(cleanText, language);
     return;
   }
@@ -2174,12 +2161,10 @@ function speakText(text, language = 'uk-UA') {
   // The voice list is empty until the browser has loaded it, so only give up when it is loaded
   // and has no voice for this language. Then Google Translate in a new tab is the last resort.
   if (!voice && speechVoices.length) {
-    showVoiceInfo(language, null, 'No voice for this language, so Google Translate was opened.');
     openGoogleTranslateText(cleanText, language);
     return;
   }
 
-  showVoiceInfo(language, voice, 'Speaking.');
   const utterance = new SpeechSynthesisUtterance(cleanText);
   utterance.lang = voice ? voice.lang : language;
   if (voice) utterance.voice = voice;
@@ -2188,12 +2173,150 @@ function speakText(text, language = 'uk-UA') {
   window.speechSynthesis.speak(utterance);
 }
 
+// Ukrainian pronunciation comes from Gemini text-to-speech through the Edge Function. Each clip is
+// saved on the device after the first play, so a word is only ever paid for once.
+const AUDIO_DB_NAME = 'languini-audio';
+const AUDIO_STORE = 'clips';
+const AUDIO_CACHE_VERSION = 'v1';
+const speakButton = document.getElementById('speak-btn');
+const speakButtonLabel = speakButton ? speakButton.textContent : '';
+let cloudAudio = null;
+let speakRequestId = 0;
+let audioDbPromise = null;
+
+function openAudioDb() {
+  if (!audioDbPromise) {
+    audioDbPromise = new Promise((resolve) => {
+      if (!('indexedDB' in window)) return resolve(null);
+      const request = indexedDB.open(AUDIO_DB_NAME, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore(AUDIO_STORE);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    });
+  }
+  return audioDbPromise;
+}
+
+async function readCachedClip(key) {
+  const db = await openAudioDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const request = db.transaction(AUDIO_STORE).objectStore(AUDIO_STORE).get(key);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => resolve(null);
+  });
+}
+
+async function saveCachedClip(key, blob) {
+  const db = await openAudioDb();
+  if (!db) return;
+  await new Promise((resolve) => {
+    const transaction = db.transaction(AUDIO_STORE, 'readwrite');
+    transaction.objectStore(AUDIO_STORE).put(blob, key);
+    transaction.oncomplete = resolve;
+    transaction.onerror = resolve;
+    transaction.onabort = resolve;
+  });
+}
+
+function base64ToBlob(base64, mimeType) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type: mimeType });
+}
+
+async function fetchCloudClip(text) {
+  const config = window.FLASHCARDS_CONFIG || {};
+  const response = await fetch(getConjugationFunctionUrl(), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: config.supabaseAnonKey,
+      Authorization: `Bearer ${config.supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ mode: 'speak', text }),
+  });
+  const result = await response.json();
+  if (!response.ok || result.error || !result.audio) {
+    throw new Error(result.error || 'No audio returned.');
+  }
+  return base64ToBlob(result.audio, result.mimeType || 'audio/wav');
+}
+
+// A tiny silent clip. Playing it inside the tap lets iOS allow the real clip to play after the
+// network request finishes, which would otherwise be blocked as "not started by the user".
+function silentClipUrl() {
+  const samples = 200;
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(buffer);
+  const writeText = (offset, text) => [...text].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
+  writeText(0, 'RIFF');
+  view.setUint32(4, 36 + samples * 2, true);
+  writeText(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 24000, true);
+  view.setUint32(28, 48000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, 'data');
+  view.setUint32(40, samples * 2, true);
+  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+}
+
+function unlockCloudAudio() {
+  if (!cloudAudio) cloudAudio = new Audio();
+  cloudAudio.pause();
+  cloudAudio.src = silentClipUrl();
+  cloudAudio.play().catch(() => {});
+}
+
+async function speakUkrainianWithCloudVoice(text) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return;
+
+  const requestId = speakRequestId + 1;
+  speakRequestId = requestId;
+  window.speechSynthesis?.cancel();
+  unlockCloudAudio();
+  if (speakButton) {
+    speakButton.disabled = true;
+    speakButton.textContent = 'Loading...';
+  }
+
+  try {
+    const key = `${AUDIO_CACHE_VERSION}|uk|${cleanText}`;
+    let clip = await readCachedClip(key);
+    if (!clip) {
+      clip = await fetchCloudClip(cleanText);
+      saveCachedClip(key, clip);
+    }
+    if (requestId !== speakRequestId) return;
+    const clipUrl = URL.createObjectURL(clip);
+    cloudAudio.src = clipUrl;
+    cloudAudio.onended = () => URL.revokeObjectURL(clipUrl);
+    await cloudAudio.play();
+  } catch (error) {
+    // If the cloud voice is unavailable (offline, out of credit, blocked), use the device voice.
+    if (requestId === speakRequestId) speakText(cleanText, 'uk-UA');
+  } finally {
+    if (speakButton) {
+      speakButton.disabled = false;
+      speakButton.textContent = speakButtonLabel;
+    }
+  }
+}
+
 function handleSpeak() {
   const card = currentCards[currentIndex];
   if (!card) return;
-  const activeText = flipped ? card.back : card.front;
-  const language = flipped ? 'en-US' : 'uk-UA';
-  speakText(activeText, language);
+  if (flipped) {
+    speakText(card.back, 'en-US');
+    return;
+  }
+  speakUkrainianWithCloudVoice(card.front);
 }
 
 uploadForm.addEventListener('submit', handleUpload);

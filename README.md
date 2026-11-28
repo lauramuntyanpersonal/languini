@@ -18,20 +18,21 @@ A mobile-friendly web app for learning Ukrainian vocabulary. Upload a word list,
 7. [The games](#the-games)
 8. [Sync and accounts](#sync-and-accounts)
 9. [AI paragraph game (Supabase Edge Function)](#ai-paragraph-game-supabase-edge-function)
-10. [Deployment](#deployment)
-11. [Releasing an update](#releasing-an-update)
-12. [Installing on a phone](#installing-on-a-phone)
-13. [Setting up from scratch](#setting-up-from-scratch)
-14. [Legacy Flask version](#legacy-flask-version)
-15. [Known limitations](#known-limitations)
-16. [Troubleshooting](#troubleshooting)
+10. [Pronunciation audio](#pronunciation-audio)
+11. [Deployment](#deployment)
+12. [Releasing an update](#releasing-an-update)
+13. [Installing on a phone](#installing-on-a-phone)
+14. [Setting up from scratch](#setting-up-from-scratch)
+15. [Legacy Flask version](#legacy-flask-version)
+16. [Known limitations](#known-limitations)
+17. [Troubleshooting](#troubleshooting)
 
 ## What it does
 
-- **Words tab:** every word you have uploaded, sortable, with manual add, edit and delete. Swipe a word left to reveal **Edit** and **Delete**. Edit changes its meaning, example sentence or sentence translation, and the change also applies to every set that contains the word. Or tap **Select** to tick several words (or **Select all**) and delete them together.
+- **Words tab:** every word you have uploaded, sortable, with manual add, edit and delete. Swipe a word left to reveal **Edit** and **Delete**. Edit changes its meaning, example sentence, sentence translation or note (for example noun, pronoun or verb), and the change also applies to every set that contains the word. Or tap **Select** to tick several words (or **Select all**) and delete them together.
 - **Sets tab:** groups of words you study together. Sets can be built by hand or by splitting the word bank into chunks.
 - **Upload tab:** import a CSV or JSON file, choose which rows to keep, and turn them into a set.
-- **Study mode:** flip flashcards, with audio pronunciation. Use **Previous** and **Next** to move through the cards.
+- **Study mode:** flip flashcards, with audio pronunciation (a Gemini AI voice for Ukrainian, the device voice for English). Use **Previous** and **Next** to move through the cards.
 - **Games:** word writing, an AI-generated fill-in-the-blanks paragraph, and a timed word-matching game.
 - **Account button:** pick a username to sync words and progress between devices.
 - **Update app button:** in the page header; clears cached files and reloads the latest version.
@@ -51,7 +52,9 @@ Browser (GitHub Pages)
                                   |
                                   +--> Google Gemini API                  AI paragraphs
         |
-        |--- audio --------> the device's built-in text-to-speech voices   pronunciation
+        |--- POST ---------> Supabase Edge Function validate-conjugation (mode speak)
+                                  |
+                                  +--> Google Gemini text-to-speech        Ukrainian pronunciation
 ```
 
 Everything is stored in the browser first. The cloud copy is a backup and the way to move between devices. If the cloud is unreachable, the app still works from local data.
@@ -69,7 +72,7 @@ Everything is stored in the browser first. The cloud copy is a backup and the wa
 | `icon-192.png`, `icon-512.png`, `logo.png` | App icons and logo. |
 | `version.txt` | Version stamp. Changing it makes open copies reload with the new files (see [Releasing an update](#releasing-an-update)). |
 | `supabase-schema.sql` | SQL that creates the cloud sync table. Run once in Supabase. |
-| `supabase/functions/validate-conjugation/index.ts` | Edge Function that talks to Google Gemini. |
+| `supabase/functions/validate-conjugation/index.ts` | Edge Function that talks to Google Gemini: AI paragraphs, translation and Ukrainian pronunciation audio. |
 | `.github/workflows/static.yml` | GitHub Action that deploys the site to GitHub Pages on every push to `main`. |
 | `app.py`, `requirements.txt`, `templates/`, `static/`, `data/` | Older Flask version of the app. Not used by the live site. See [Legacy Flask version](#legacy-flask-version). |
 
@@ -107,6 +110,8 @@ Data lives in two places.
 | `ukrainian-flashcards-smash-high-score-v1` | Best time in the matching game. |
 | `ukrainian-flashcards-word-sort-v1` | Word list sort preference. |
 | `ukrainian-flashcards-version` | Last seen `version.txt` value. |
+
+Saved pronunciation clips live separately, in the browser's IndexedDB database `languini-audio` (see [Pronunciation audio](#pronunciation-audio)). The **Update app** button does not clear them.
 
 The old project name is kept in these keys on purpose. Renaming them would make every existing user lose their local data.
 
@@ -161,7 +166,7 @@ Duplicates are merged when you upload more words later.
 
 Open a set and pick a mode.
 
-- **Study:** flashcards. Tap to flip, move to the next card, and tap the speaker to hear the word. Audio uses the speech voices built into your phone or browser. If the device has no Ukrainian voice, Google Translate opens in a new tab instead.
+- **Study:** flashcards. Tap to flip, move to the next card, and tap the speaker to hear the word. The Ukrainian side is spoken by a Gemini AI voice (see [Pronunciation audio](#pronunciation-audio)); the English side uses the device's own voice.
 - **Word writing:** you see the English meaning and an example sentence, and type the Ukrainian word. Wrong words are re-queued so you see them again. Progress is saved so you can resume later, and a results screen lists your mistakes.
 - **AI paragraph (fill in the blanks):** the app sends up to 10 words from the set to the Edge Function, which asks Gemini to write a short Ukrainian paragraph with a blank for each word. You type the correct inflected or conjugated form in each blank. Answers are checked in the browser against the answer and alternatives Gemini returned. The English translation is requested (using `translate`) only the first time you tap the English button. Words already used are skipped until the whole set has been covered.
 - **Matching (smash) game:** 10 rounds. You get a word in English or Ukrainian (toggle in settings) and tap the matching word in a grid of choices. The score is your total time plus 2 seconds for every wrong tap. The best time is stored per user.
@@ -180,15 +185,16 @@ Anyone who types the same username gets the same data, so pick something hard to
 
 ## AI paragraph game (Supabase Edge Function)
 
-`supabase/functions/validate-conjugation/index.ts` is a Deno function that wraps the Google Gemini API (model `gemini-3.6-flash`, JSON output, temperature 0.3, thinking set to minimal and output capped, to keep cost low). It accepts a JSON `POST` with a `mode`:
+`supabase/functions/validate-conjugation/index.ts` is a Deno function that wraps the Google Gemini API (model `gemini-3.6-flash`, JSON output, temperature 0.3, thinking set to minimal and output capped, to keep cost low) for the paragraph game, and the Gemini text-to-speech model `gemini-3.8-flash-tts` for pronunciation. It accepts a JSON `POST` with a `mode`:
 
 | `mode` | Input | Output |
 | --- | --- | --- |
 | `generate` | `words`: up to 10 items of `{ infinitive, meaning, context }` | `{ paragraph, blanks: [{ index, infinitive, answer, alternatives }] }` |
 | `translate` | `paragraph` | `{ translation }` |
+| `speak` | `text`: up to 200 characters | `{ audio, mimeType }`: a base64 WAV clip (24 kHz, mono) |
 | anything else | `sentence`, `infinitive`, `typedAnswer`, `grammar` | `{ correct, correctedAnswer, explanation, grammarNote, confidence }` |
 
-The current app uses `generate` and `translate`. Each costs a fraction of a cent, and the prompt is kept short for that reason. The last mode (AI answer validation) is still in the function but the browser now checks answers itself.
+The current app uses `generate`, `translate` and `speak`. Each costs a fraction of a cent, and the prompt is kept short for that reason. The last mode (AI answer validation) is still in the function but the browser now checks answers itself.
 
 Requests from the app go to `<supabaseUrl>/functions/v1/validate-conjugation`, sending the public anon key in the `apikey` and `Authorization` headers.
 
@@ -202,6 +208,21 @@ supabase functions deploy validate-conjugation
 ```
 
 If the function returns `GEMINI_API_KEY is not configured`, the secret is missing. Errors from Gemini come back to the browser as `{ "error": "..." }` with HTTP 500.
+
+## Pronunciation audio
+
+The speaker button (**Hear it**) on a flashcard works like this:
+
+- **Ukrainian side:** the app asks the Edge Function (`speak` mode) to generate the word with Gemini text-to-speech (`gemini-3.8-flash-tts`, voice `Sulafat`, a clear and unhurried style). The app plays the returned WAV clip.
+- **English side:** the device's built-in voice, which sounds fine for English.
+- **Saved on the device:** each clip is stored in the browser's IndexedDB (`languini-audio`) after the first play, so a word is generated and paid for once. Replays, and the same word in other sets, cost nothing and work offline. Each device keeps its own clips, and clearing the site's data removes them.
+- **Cost:** about 25 audio tokens per second of audio at $9 per 1M tokens until 31 Dec 2026 ($18 from 1 Jan 2027), so roughly $0.0003 per word. A 500-word list costs about $0.15 once.
+- **Fallback:** if the cloud voice fails (offline, out of credit, an error), the app speaks with the device's built-in voice instead, so the button is never silent.
+- **Why not only the device voice:** Safari on iPhone only passes the low-quality "compact" voice to websites, even when a better Enhanced voice is installed, so the built-in Ukrainian voice sounds poor.
+
+Not yet confirmed: Google's documentation does not list Ukrainian in the model's language table, although the model detects the input language automatically. If the pronunciation sounds wrong, that is the likely cause.
+
+To change the voice or style, edit `TTS_VOICE` and the `style` text in `supabase/functions/validate-conjugation/index.ts`, redeploy the function, and bump `AUDIO_CACHE_VERSION` in `app.js` so saved clips are generated again with the new voice.
 
 ## Deployment
 
@@ -269,11 +290,11 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 ## Known limitations
 
 - **Open database access.** The `flashcards_users` table has a Row Level Security policy that allows everyone to read and write every row, because the app has no real login. Anyone who knows or guesses a username can read or overwrite that user's data, and anyone with the public anon key can list all rows. Do not store anything private. To fix this properly, add Supabase Auth and restrict the policy to the signed-in user.
-- **Public Edge Function.** Anyone who has the public anon key can call the AI function, which spends the Gemini quota. Watch usage in Google AI Studio and set a spending limit there.
+- **Public Edge Function.** Anyone who has the public anon key can call the AI function (paragraphs, translations and pronunciation), which spends the Gemini quota. Watch usage in Google AI Studio and set a spending limit there.
 - **The free Supabase project pauses itself.** Free Supabase projects are paused after about a week without activity. While paused, sync and the AI paragraph game fail and the project address stops responding, so it can look as if the project was deleted. Restore it from the Supabase dashboard (Restore project); the data is kept. Opening the app and syncing at least once a week prevents the pause.
 - **Last write wins.** If two devices change data at the same time, the later sync overwrites the earlier one.
 - **Storage is per web address.** Moving the site or renaming the repository starts devices with empty local data.
-- **Audio needs a Ukrainian voice on the device.** The app uses the phone's built-in speech voices. The old Google Translate audio endpoint stopped working (it now returns 404), so it was removed.
+- **Pronunciation needs the Edge Function and Gemini credit.** If either is unavailable the app falls back to the device voice, which may sound poor for Ukrainian. The old Google Translate audio endpoint stopped working (it now returns 404), so it was removed.
 
 ## Troubleshooting
 
@@ -284,4 +305,4 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 | "Cloud read failed (401/403)" or "Cloud save failed" | The anon key in `config.js` is wrong, or the table or its policy is missing. Re-run `supabase-schema.sql`. |
 | AI paragraph game errors | Check that the function is deployed and `GEMINI_API_KEY` is set. Look at the function logs in the Supabase dashboard. |
 | Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in the page header. |
-| No audio | Check the phone is not on silent. Then check the phone has a Ukrainian voice: on iPhone, Settings, Accessibility, Spoken Content, Voices, Ukrainian. Without one, the speaker button opens Google Translate instead. |
+| No audio, or it sounds like the basic phone voice | Check the phone is not on silent. The basic voice means the cloud voice failed, so check that the Edge Function is deployed with the `speak` mode and `GEMINI_API_KEY` is set, and that your Gemini credit is not used up. Check the function logs in the Supabase dashboard. |

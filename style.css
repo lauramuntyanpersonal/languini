@@ -716,6 +716,12 @@ button.mini {
   color: var(--muted);
 }
 
+/* iOS zooms into any focused input with text smaller than 16px, so keep these at 16px. */
+.word-edit-form input {
+  font-size: 16px;
+  color: var(--text);
+}
+
 .word-edit-actions {
   display: flex;
   gap: 8px;

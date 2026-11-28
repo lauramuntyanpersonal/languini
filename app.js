@@ -2141,14 +2141,15 @@ function findSpeechVoice(language) {
 }
 
 // Temporary diagnostic: shows which speech voice the Hear it button used and which ones the device offers.
-function showVoiceInfo(language, voice) {
+function showVoiceInfo(language, voice, outcome) {
   const info = document.getElementById('voice-info');
   if (!info) return;
   const prefix = language.slice(0, 2).toLowerCase();
   const available = speechVoices
     .filter((item) => String(item.lang || '').toLowerCase().startsWith(prefix))
     .map((item) => item.name);
-  info.textContent = `Voice used: ${voice ? `${voice.name} (${voice.lang})` : 'device default'}. `
+  info.textContent = `${outcome} `
+    + `Voice used: ${voice ? `${voice.name} (${voice.lang})` : 'none chosen'}. `
     + `Voices the browser offers for ${prefix}: ${available.length ? available.join(', ') : 'none'}. `
     + `Total voices: ${speechVoices.length}.`;
 }
@@ -2160,6 +2161,7 @@ function speakText(text, language = 'uk-UA') {
   if (!cleanText) return;
 
   if (!('speechSynthesis' in window)) {
+    showVoiceInfo(language, null, 'This browser has no speech support, so Google Translate was opened.');
     openGoogleTranslateText(cleanText, language);
     return;
   }
@@ -2170,11 +2172,12 @@ function speakText(text, language = 'uk-UA') {
   // The voice list is empty until the browser has loaded it, so only give up when it is loaded
   // and has no voice for this language. Then Google Translate in a new tab is the last resort.
   if (!voice && speechVoices.length) {
+    showVoiceInfo(language, null, 'No voice for this language, so Google Translate was opened.');
     openGoogleTranslateText(cleanText, language);
     return;
   }
 
-  showVoiceInfo(language, voice);
+  showVoiceInfo(language, voice, 'Speaking.');
   const utterance = new SpeechSynthesisUtterance(cleanText);
   utterance.lang = voice ? voice.lang : language;
   if (voice) utterance.voice = voice;

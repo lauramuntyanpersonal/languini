@@ -1,19 +1,130 @@
-# Ukrainian Flashcards
+# Languini
 
-A mobile-friendly flashcard app for studying Ukrainian vocabulary and phrases.
+A mobile-friendly web app for learning Ukrainian vocabulary. Upload a word list, group words into sets, and study them with flashcards and three games. It installs to a phone's home screen like an app and works as a static site on GitHub Pages.
 
-## GitHub Pages static version
+- **Live site:** https://lauramuntyanpersonal.github.io/languini/
+- **Repository:** https://github.com/lauramuntyanpersonal/languini
 
-This project is built as a static web app so it can be hosted for free on GitHub Pages.
+> This repository is public. Never commit secret keys. See [Keys and secrets](#keys-and-secrets) for where each one lives.
 
-## How it works
+## Contents
 
-- Upload a CSV or JSON file from your desktop.
-- The app parses the file in the browser.
-- The data is stored in the browser with `localStorage`.
-- Updates are made by uploading a new file or by editing the stored data in the browser.
+1. [What it does](#what-it-does)
+2. [How it is put together](#how-it-is-put-together)
+3. [Project files](#project-files)
+4. [Keys and secrets](#keys-and-secrets)
+5. [Data and storage](#data-and-storage)
+6. [Word file formats](#word-file-formats)
+7. [The games](#the-games)
+8. [Sync and accounts](#sync-and-accounts)
+9. [AI paragraph game (Supabase Edge Function)](#ai-paragraph-game-supabase-edge-function)
+10. [Deployment](#deployment)
+11. [Releasing an update](#releasing-an-update)
+12. [Installing on a phone](#installing-on-a-phone)
+13. [Setting up from scratch](#setting-up-from-scratch)
+14. [Legacy Flask version](#legacy-flask-version)
+15. [Known limitations](#known-limitations)
+16. [Troubleshooting](#troubleshooting)
 
-## Supported file formats
+## What it does
+
+- **Words tab:** every word you have uploaded, sortable, with manual add and delete.
+- **Sets tab:** groups of words you study together. Sets can be built by hand or by splitting the word bank into chunks.
+- **Upload tab:** import a CSV or JSON file, choose which rows to keep, and turn them into a set.
+- **Study mode:** flip flashcards, with audio pronunciation.
+- **Games:** word writing, an AI-generated fill-in-the-blanks paragraph, and a timed word-matching game.
+- **Account button:** pick a username to sync words and progress between devices.
+- **Update app button:** in the page header; clears cached files and reloads the latest version.
+
+## How it is put together
+
+There is no build step and no framework. The site is plain HTML, CSS and JavaScript served as static files.
+
+```
+Browser (GitHub Pages)
+  index.html + style.css + app.js     the whole app
+  localStorage                        words, sets, progress, username (per device)
+        |
+        |--- REST calls ---> Supabase database (table flashcards_users)   cloud sync
+        |
+        |--- POST ---------> Supabase Edge Function validate-conjugation
+                                  |
+                                  +--> Google Gemini API                  AI paragraphs
+        |
+        |--- audio --------> Google Translate text-to-speech              pronunciation
+```
+
+Everything is stored in the browser first. The cloud copy is a backup and the way to move between devices. If the cloud is unreachable, the app still works from local data.
+
+## Project files
+
+| Path | Purpose |
+| --- | --- |
+| `index.html` | The single page of the app: all tabs, study views and game screens, plus the update checker script. |
+| `app.js` | All app logic: parsing uploads, storage, sync, sets, flashcards and the three games. |
+| `style.css` | All styling. |
+| `config.js` | Public Supabase address and public anon key (see [Keys and secrets](#keys-and-secrets)). |
+| `sw.js` | Service worker script for offline caching. Currently switched off: the page unregisters service workers on load and nothing registers this one. |
+| `manifest.webmanifest` | Makes the site installable: name, colors and icons. |
+| `icon-192.png`, `icon-512.png`, `logo.png` | App icons and logo. |
+| `version.txt` | Version stamp. Changing it makes open copies reload with the new files (see [Releasing an update](#releasing-an-update)). |
+| `supabase-schema.sql` | SQL that creates the cloud sync table. Run once in Supabase. |
+| `supabase/functions/validate-conjugation/index.ts` | Edge Function that talks to Google Gemini. |
+| `.github/workflows/static.yml` | GitHub Action that deploys the site to GitHub Pages on every push to `main`. |
+| `app.py`, `requirements.txt`, `templates/`, `static/`, `data/` | Older Flask version of the app. Not used by the live site. See [Legacy Flask version](#legacy-flask-version). |
+
+## Keys and secrets
+
+There are three credentials involved. Only one is truly secret.
+
+| Credential | Where it is stored | Secret? |
+| --- | --- | --- |
+| **Supabase project URL** (`supabaseUrl`) | `config.js`, committed to the repo | No. It is just an address. |
+| **Supabase anon (public) key** (`supabaseAnonKey`) | `config.js`, committed to the repo | No. It is designed to be public, but it only stays safe if database rules limit what it can do. See [Known limitations](#known-limitations). |
+| **Gemini API key** (`GEMINI_API_KEY`) | Supabase Edge Function secrets, set in the Supabase dashboard or with the CLI. Never in this repo. | **Yes.** |
+
+Notes:
+
+- The Gemini key is read inside the Edge Function with `Deno.env.get("GEMINI_API_KEY")`. The browser never sees it. The browser only calls the Edge Function with the public anon key.
+- To set or change it: Supabase dashboard, then Edge Functions, then Secrets. Or from a terminal: `supabase secrets set GEMINI_API_KEY=your-key-here`. Get a Gemini key from Google AI Studio.
+- If a secret key is ever committed by accident, revoke it right away in the provider's dashboard and create a new one. Deleting it from the repo is not enough, because it stays in git history.
+- There is no `.env` file. The Flask version only reads an optional `PORT` environment variable.
+- GitHub Pages needs no keys. The deploy workflow uses GitHub's built-in permissions.
+
+## Data and storage
+
+Data lives in two places.
+
+**1. Browser `localStorage` (per device, per web address).** Keys are namespaced by username, so several people can use one browser:
+
+| Key prefix | Contents |
+| --- | --- |
+| `ukrainian-flashcards-username-v1` | The chosen username (`default` means none set). |
+| `ukrainian-flashcards-word-bank-v1` | All words. |
+| `ukrainian-flashcards-sets-v1` | All sets. |
+| `ukrainian-flashcards-context-progress-v1` | Progress in the word writing game. |
+| `ukrainian-flashcards-conjugation-used-v1` | Which words the AI paragraph game has already used. |
+| `ukrainian-flashcards-smash-high-score-v1` | Best time in the matching game. |
+| `ukrainian-flashcards-word-sort-v1` | Word list sort preference. |
+| `ukrainian-flashcards-version` | Last seen `version.txt` value. |
+
+The old project name is kept in these keys on purpose. Renaming them would make every existing user lose their local data.
+
+Because storage is tied to the web address, changing the site address (for example renaming the GitHub repository) starts every device with empty local data until it syncs from the cloud.
+
+**2. Supabase table `flashcards_users`.** One row per username:
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `username` | text, primary key | The account name. |
+| `data` | jsonb | `{ words, sets, contextProgress, conjugationUsedWords }` |
+| `updated_at` | timestamptz | Set automatically by a trigger on every update. |
+
+The table is created by `supabase-schema.sql`.
+
+## Word file formats
+
+Upload a `.csv` or `.json` file on the Upload tab. Column names are matched loosely (for example `front`, `ukrainian`, `word` or `term` all work for the Ukrainian side).
 
 ### CSV
 
@@ -36,18 +147,140 @@ front,back,phrase,phrase_translation,note
 ]
 ```
 
-## Deploy to GitHub Pages
+| Field | Meaning |
+| --- | --- |
+| `front` | The Ukrainian word. |
+| `back` | The English meaning. |
+| `phrase` | An example sentence using the word. |
+| `phrase_translation` | English translation of the sentence. |
+| `note` | Optional extra note. |
 
-1. Push this repo to GitHub.
-2. Open the repository in GitHub.
-3. Go to Settings → Pages.
-4. Set Source to the main branch and root folder.
-5. Save.
+Duplicates are merged when you upload more words later.
 
-Your site will be available at:
+## The games
 
-`https://<your-username>.github.io/<repo-name>/`
+Open a set and pick a mode.
 
-## Notes
+- **Study:** flashcards. Tap to flip, move to the next card, and tap the speaker to hear the word. Audio comes from Google Translate text-to-speech. If that fails, the browser's built-in speech is used, and as a last resort Google Translate opens in a new tab.
+- **Word writing:** you see the English meaning and an example sentence, and type the Ukrainian word. Wrong words are re-queued so you see them again. Progress is saved so you can resume later, and a results screen lists your mistakes.
+- **AI paragraph (fill in the blanks):** the app sends up to 10 words from the set to the Edge Function, which asks Gemini to write a short Ukrainian paragraph with a blank for each word. You type the correct inflected or conjugated form in each blank. Answers are checked in the browser against the answer and alternatives Gemini returned. An English translation can be toggled on. Words already used are skipped until the whole set has been covered.
+- **Matching (smash) game:** 10 rounds. You get a word in English or Ukrainian (toggle in settings) and tap the matching word in a grid of choices. The score is your total time plus 2 seconds for every wrong tap. The best time is stored per user.
 
-This is a static version, so it does not have a Python backend or a server-side database. It is designed for a free GitHub Pages setup with desktop upload and local browser storage.
+## Sync and accounts
+
+There are no passwords. A "username" is just the name of a row in the `flashcards_users` table.
+
+1. Tap the account button and enter a username. Only letters, numbers, `-` and `_` are kept.
+2. The app looks for a cloud row with that name.
+   - **Found:** the cloud data replaces what is on the device.
+   - **Not found:** the app creates the row from whatever is on the device.
+3. After that, every change (adding words, editing sets, finishing a game) is pushed to the cloud automatically. "Sync now" in the account screen pulls the latest cloud data on demand.
+
+Anyone who types the same username gets the same data, so pick something hard to guess. See [Known limitations](#known-limitations).
+
+## AI paragraph game (Supabase Edge Function)
+
+`supabase/functions/validate-conjugation/index.ts` is a Deno function that wraps the Google Gemini API (model `gemini-3.6-flash`, JSON output, temperature 0.3). It accepts a JSON `POST` with a `mode`:
+
+| `mode` | Input | Output |
+| --- | --- | --- |
+| `generate` | `words`: up to 10 items of `{ infinitive, meaning, context }` | `{ title, paragraph, translation, blanks: [{ index, infinitive, answer, alternatives, grammar }] }` |
+| `translate` | `paragraph` | `{ translation }` |
+| anything else | `sentence`, `infinitive`, `typedAnswer`, `grammar` | `{ correct, correctedAnswer, explanation, grammarNote, confidence }` |
+
+The current app uses `generate` and `translate`. The last mode (AI answer validation) is still in the function but the browser now checks answers itself.
+
+Requests from the app go to `<supabaseUrl>/functions/v1/validate-conjugation`, sending the public anon key in the `apikey` and `Authorization` headers.
+
+To deploy or update it, install the Supabase CLI, then:
+
+```bash
+supabase login
+supabase link --project-ref <your-project-ref>
+supabase secrets set GEMINI_API_KEY=<your-gemini-key>
+supabase functions deploy validate-conjugation
+```
+
+If the function returns `GEMINI_API_KEY is not configured`, the secret is missing. Errors from Gemini come back to the browser as `{ "error": "..." }` with HTTP 500.
+
+## Deployment
+
+The site is hosted on GitHub Pages and deploys automatically.
+
+- Every push to `main` runs `.github/workflows/static.yml`, which uploads the whole repository and publishes it.
+- In the GitHub repository, Settings, then Pages, the source must be set to **GitHub Actions**.
+- There is nothing to build. Changing a file and pushing is enough.
+- The address has the form `https://<username>.github.io/<repository-name>/`, so renaming the repository changes the address and breaks old home-screen shortcuts.
+
+## Releasing an update
+
+Phones can keep a stale copy of the app, so updates need a nudge:
+
+1. Edit `version.txt` to any new value (the current format is `YYYYMMDD-N`).
+2. In `index.html`, change the `?v=...` suffix on the `manifest`, icon, `style.css` and `app.js` links to the same value. This makes browsers fetch fresh files instead of reusing cached ones.
+3. Push to `main`.
+
+When the app opens, it fetches `version.txt` without caching. If the value differs from the one it last saw, the page reloads itself with the new files.
+
+The **Update app** button in the page header does a manual hard refresh: it deletes cached files, removes any service workers, and reloads.
+
+`sw.js` and `static/sw.js` are not in use. If you ever turn the service worker back on, bump `CACHE_NAME` in `sw.js` whenever the cached file list changes.
+
+## Installing on a phone
+
+- **iPhone (Safari only):** open the site, tap Share, then Add to Home Screen.
+- **Android (Chrome):** open the site, tap the menu, then Add to Home screen or Install app.
+
+An installed copy has its own storage on the phone. Removing the icon removes its local data, so make sure your data is synced first.
+
+## Setting up from scratch
+
+To run your own copy:
+
+1. **Copy the code.** Fork or clone this repository.
+2. **Create a Supabase project** at supabase.com.
+3. **Create the table.** In the Supabase SQL editor, run the contents of `supabase-schema.sql`.
+4. **Update `config.js`** with your project's URL and anon key (Supabase dashboard, then Project Settings, then API).
+5. **Get a Gemini API key** from Google AI Studio, then deploy the Edge Function with the commands in [AI paragraph game](#ai-paragraph-game-supabase-edge-function).
+6. **Turn on GitHub Pages:** repository Settings, then Pages, then set Source to GitHub Actions.
+7. **Push to `main`.** The workflow publishes the site.
+
+To try it locally without deploying, serve the folder with any static server, for example `python3 -m http.server 8000`, then open http://localhost:8000. Serving it this way is more reliable than opening `index.html` straight from disk.
+
+## Legacy Flask version
+
+Before the static version, the app was a small Flask server. Those files are still in the repo but the live site does not use them:
+
+- `app.py`: Flask app that stores sets in `data/sets.json` and imports CSV or JSON uploads.
+- `templates/` and `static/`: the Flask pages and their assets.
+- `requirements.txt`: `Flask` and `gunicorn`.
+
+To run it locally:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+
+It listens on port 5001 by default, or on the `PORT` environment variable.
+
+## Known limitations
+
+- **Open database access.** The `flashcards_users` table has a Row Level Security policy that allows everyone to read and write every row, because the app has no real login. Anyone who knows or guesses a username can read or overwrite that user's data, and anyone with the public anon key can list all rows. Do not store anything private. To fix this properly, add Supabase Auth and restrict the policy to the signed-in user.
+- **Public Edge Function.** Anyone who has the public anon key can call the AI function, which spends the Gemini quota. Watch usage in Google AI Studio and set a spending limit there.
+- **Last write wins.** If two devices change data at the same time, the later sync overwrites the earlier one.
+- **Storage is per web address.** Moving the site or renaming the repository starts devices with empty local data.
+- **Audio relies on an unofficial Google Translate endpoint**, which may stop working or be rate-limited.
+
+## Troubleshooting
+
+| Problem | What to check |
+| --- | --- |
+| Words are missing after switching address or device | Open the account screen, enter the same username, and tap Sync now. If nothing comes back, the cloud row may not exist, or the Supabase project is unreachable. |
+| Sync says "Failed to fetch" | The Supabase project may be paused or deleted, or the URL in `config.js` is wrong. Check the project in the Supabase dashboard. |
+| "Cloud read failed (401/403)" or "Cloud save failed" | The anon key in `config.js` is wrong, or the table or its policy is missing. Re-run `supabase-schema.sql`. |
+| AI paragraph game errors | Check that the function is deployed and `GEMINI_API_KEY` is set. Look at the function logs in the Supabase dashboard. |
+| Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in the page header. |
+| No audio | Check the phone is not on silent. The Google Translate audio endpoint may be blocked, in which case the app falls back to the built-in voice. |

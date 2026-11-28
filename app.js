@@ -80,7 +80,6 @@ const studyActions = document.querySelector('.study-actions');
 const studyFooter = document.querySelector('.study-footer');
 const tabButtons = document.querySelectorAll('.tab-button');
 const tabPanels = document.querySelectorAll('.tab-panel');
-const refreshWordsButton = document.getElementById('refresh-words-button');
 const deleteAllWordsButton = document.getElementById('delete-all-words-button');
 const selectWordsButton = document.getElementById('select-words-button');
 const wordSelectionBar = document.getElementById('word-selection-bar');
@@ -2203,11 +2202,6 @@ backButton.addEventListener('click', () => {
     return;
   }
   showMainView();
-});
-
-refreshWordsButton.addEventListener('click', () => {
-  renderWordList();
-  showStatus('Word list refreshed.', 'success');
 });
 
 if (deleteAllWordsButton) {

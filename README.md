@@ -174,7 +174,7 @@ There are no passwords. A "username" is just the name of a row in the `flashcard
 2. The app looks for a cloud row with that name.
    - **Found:** the cloud data replaces what is on the device.
    - **Not found:** the app creates the row from whatever is on the device.
-3. After that, every change (adding words, editing sets, finishing a game) is pushed to the cloud automatically. "Sync now" in the account screen pulls the latest cloud data on demand.
+3. After that, every change (adding words, editing sets, finishing a game) is pushed to the cloud automatically. "Sync now" in the account pop-up (tap the Account button) pulls the latest cloud data on demand. The app also pulls from the cloud automatically every time it opens or reloads, so tapping **Update app** in the header has the same effect.
 
 Anyone who types the same username gets the same data, so pick something hard to guess. See [Known limitations](#known-limitations).
 
@@ -270,6 +270,7 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 
 - **Open database access.** The `flashcards_users` table has a Row Level Security policy that allows everyone to read and write every row, because the app has no real login. Anyone who knows or guesses a username can read or overwrite that user's data, and anyone with the public anon key can list all rows. Do not store anything private. To fix this properly, add Supabase Auth and restrict the policy to the signed-in user.
 - **Public Edge Function.** Anyone who has the public anon key can call the AI function, which spends the Gemini quota. Watch usage in Google AI Studio and set a spending limit there.
+- **The free Supabase project pauses itself.** Free Supabase projects are paused after about a week without activity. While paused, sync and the AI paragraph game fail and the project address stops responding, so it can look as if the project was deleted. Restore it from the Supabase dashboard (Restore project); the data is kept. Opening the app and syncing at least once a week prevents the pause.
 - **Last write wins.** If two devices change data at the same time, the later sync overwrites the earlier one.
 - **Storage is per web address.** Moving the site or renaming the repository starts devices with empty local data.
 - **Audio relies on an unofficial Google Translate endpoint**, which may stop working or be rate-limited.
@@ -279,7 +280,7 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 | Problem | What to check |
 | --- | --- |
 | Words are missing after switching address or device | Open the account screen, enter the same username, and tap Sync now. If nothing comes back, the cloud row may not exist, or the Supabase project is unreachable. |
-| Sync says "Failed to fetch" | The Supabase project may be paused or deleted, or the URL in `config.js` is wrong. Check the project in the Supabase dashboard. |
+| Sync says "Failed to fetch", or the project address does not respond | The Supabase project is most likely paused (see [Known limitations](#known-limitations)). Open the Supabase dashboard and press Restore. It may also be deleted, or the URL in `config.js` is wrong. Check the project in the Supabase dashboard. |
 | "Cloud read failed (401/403)" or "Cloud save failed" | The anon key in `config.js` is wrong, or the table or its policy is missing. Re-run `supabase-schema.sql`. |
 | AI paragraph game errors | Check that the function is deployed and `GEMINI_API_KEY` is set. Look at the function logs in the Supabase dashboard. |
 | Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in the page header. |

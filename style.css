@@ -657,6 +657,81 @@ button.mini {
   color: var(--text);
 }
 
+.word-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f8faff;
+}
+
+.word-selection-bar.hidden {
+  display: none;
+}
+
+.section-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.word-row.is-selectable {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.word-row.is-selectable.is-selected {
+  border-color: var(--primary);
+  background: #e3ebff;
+}
+
+.word-row.is-selectable .word-content {
+  background: transparent;
+}
+
+.word-select-box {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--primary);
+  pointer-events: none;
+}
+
+.word-edit-button {
+  justify-self: start;
+  margin-top: 2px;
+}
+
+.word-edit-form {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+
+.word-edit-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.word-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.study-nav-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
 .add-word-toggle {
   margin-top: 8px;
   margin-bottom: 14px;

@@ -82,6 +82,11 @@ const tabButtons = document.querySelectorAll('.tab-button');
 const tabPanels = document.querySelectorAll('.tab-panel');
 const refreshWordsButton = document.getElementById('refresh-words-button');
 const deleteAllWordsButton = document.getElementById('delete-all-words-button');
+const selectWordsButton = document.getElementById('select-words-button');
+const wordSelectionBar = document.getElementById('word-selection-bar');
+const wordSelectionCount = document.getElementById('word-selection-count');
+const selectAllWordsButton = document.getElementById('select-all-words-button');
+const deleteSelectedWordsButton = document.getElementById('delete-selected-words-button');
 const wordCountLabel = document.getElementById('word-count');
 const wordSortSelect = document.getElementById('word-sort-select');
 const setSortSelect = document.getElementById('set-sort-select');
@@ -115,6 +120,9 @@ let flipped = false;
 let currentCards = [];
 let pendingUploadRows = [];
 let selectedWordIndexes = new Set();
+let wordSelectMode = false;
+let selectedWordKeys = new Set();
+let editingWordKey = null;
 let isDraggingWordSelection = false;
 let draggingSelectionMode = true;
 let activeAudio = null;
@@ -654,26 +662,114 @@ function updateUsernameStatus() {
   }
 }
 
-function deleteWordByIndex(index) {
-  const words = readWordBank();
-  const deletedWord = words[index];
-  if (!deletedWord) return;
+function persistWordsAndSets(words, sets) {
+  localStorage.setItem(getScopedKey(WORD_BANK_KEY), JSON.stringify(words));
+  localStorage.setItem(getScopedKey(STORAGE_KEY), JSON.stringify(sets));
+  if (getCloudConfig()) syncUserDataToCloud();
+}
 
-  const deletedWordKey = getWordKey(deletedWord);
-  const nextWords = words.filter((_, wordIndex) => wordIndex !== index);
+function deleteWordsByKeys(keys) {
+  const keySet = new Set(keys);
+  if (!keySet.size) return 0;
+
+  const words = readWordBank();
+  const nextWords = words.filter((word) => !keySet.has(getWordKey(word)));
   const nextSets = readSets().map((set) => ({
     ...set,
     cards: (Array.isArray(set.cards) ? set.cards : [])
-      .filter((card) => getWordKey(card) !== deletedWordKey),
+      .filter((card) => !keySet.has(getWordKey(card))),
   }));
 
-  localStorage.setItem(getScopedKey(WORD_BANK_KEY), JSON.stringify(nextWords));
-  localStorage.setItem(getScopedKey(STORAGE_KEY), JSON.stringify(nextSets));
-  currentCards = currentCards.filter((card) => getWordKey(card) !== deletedWordKey);
-  if (getCloudConfig()) syncUserDataToCloud();
+  persistWordsAndSets(nextWords, nextSets);
+  currentCards = currentCards.filter((card) => !keySet.has(getWordKey(card)));
+  if (keySet.has(editingWordKey)) editingWordKey = null;
+  return words.length - nextWords.length;
+}
+
+function deleteWordByIndex(index) {
+  const deletedWord = readWordBank()[index];
+  if (!deletedWord) return;
+
+  deleteWordsByKeys([getWordKey(deletedWord)]);
   renderWordList();
   renderSetList();
   showStatus('Word deleted from your word bank and sets.', 'success');
+}
+
+function deleteSelectedWords() {
+  const count = selectedWordKeys.size;
+  if (!count) return;
+  if (!window.confirm(`Delete ${count} selected ${count === 1 ? 'word' : 'words'} from your word bank and sets? This cannot be undone.`)) return;
+
+  const deletedCount = deleteWordsByKeys([...selectedWordKeys]);
+  setWordSelectMode(false);
+  renderSetList();
+  showStatus(`${deletedCount} ${deletedCount === 1 ? 'word' : 'words'} deleted from your word bank and sets.`, 'success');
+}
+
+function setWordSelectMode(enabled) {
+  wordSelectMode = enabled;
+  selectedWordKeys = new Set();
+  editingWordKey = null;
+  if (selectWordsButton) selectWordsButton.textContent = enabled ? 'Cancel' : 'Select';
+  if (wordSelectionBar) wordSelectionBar.classList.toggle('hidden', !enabled);
+  renderWordList();
+}
+
+function updateWordSelectionBar() {
+  const total = readWordBank().length;
+  const count = selectedWordKeys.size;
+  if (wordSelectionCount) wordSelectionCount.textContent = `${count} selected`;
+  if (deleteSelectedWordsButton) {
+    deleteSelectedWordsButton.disabled = count === 0;
+    deleteSelectedWordsButton.textContent = count ? `Delete selected (${count})` : 'Delete selected';
+  }
+  if (selectAllWordsButton) {
+    selectAllWordsButton.textContent = total > 0 && count === total ? 'Clear' : 'Select all';
+  }
+}
+
+function toggleWordSelection(row, key) {
+  const shouldSelect = !selectedWordKeys.has(key);
+  if (shouldSelect) selectedWordKeys.add(key);
+  else selectedWordKeys.delete(key);
+  row.classList.toggle('is-selected', shouldSelect);
+  const checkbox = row.querySelector('.word-select-box');
+  if (checkbox) checkbox.checked = shouldSelect;
+  updateWordSelectionBar();
+}
+
+function toggleSelectAllWords() {
+  const keys = readWordBank().map(getWordKey);
+  const everythingSelected = keys.length > 0 && keys.every((key) => selectedWordKeys.has(key));
+  selectedWordKeys = everythingSelected ? new Set() : new Set(keys);
+  wordsList.querySelectorAll('.word-row.is-selectable').forEach((row) => {
+    const isSelected = selectedWordKeys.has(row.dataset.wordKey);
+    row.classList.toggle('is-selected', isSelected);
+    const checkbox = row.querySelector('.word-select-box');
+    if (checkbox) checkbox.checked = isSelected;
+  });
+  updateWordSelectionBar();
+}
+
+function saveWordEdit(key, values) {
+  const words = readWordBank();
+  const wordIndex = words.findIndex((word) => getWordKey(word) === key);
+  if (wordIndex === -1) return false;
+
+  // Give older words without an id a stable one so the bank and sets stay linked after the edit.
+  const id = words[wordIndex].id || `word-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const changes = { ...values, id };
+  const nextWords = words.map((word, index) => (index === wordIndex ? { ...word, ...changes } : word));
+  const nextSets = readSets().map((set) => ({
+    ...set,
+    cards: (Array.isArray(set.cards) ? set.cards : [])
+      .map((card) => (getWordKey(card) === key ? { ...card, ...changes } : card)),
+  }));
+
+  persistWordsAndSets(nextWords, nextSets);
+  currentCards = currentCards.map((card) => (getWordKey(card) === key ? { ...card, ...changes } : card));
+  return true;
 }
 
 function deleteAllWords() {
@@ -686,7 +782,8 @@ function deleteAllWords() {
   currentCards = [];
   contextProgress = null;
   contextQueue = [];
-  renderWordList();
+  editingWordKey = null;
+  setWordSelectMode(false);
   renderSetList();
   if (getCloudConfig()) syncUserDataToCloud();
   showStatus('All words and sets deleted.', 'success');
@@ -728,33 +825,70 @@ function renderWordList() {
 
   if (!orderedWords.length) {
     wordsList.innerHTML = '<p class="empty-state">No words yet. Upload a CSV or JSON to build your word bank.</p>';
+    updateWordSelectionBar();
     return;
   }
 
-  const visibleWords = orderedWords.map((word) => ({
-    ...word,
-    displayIndex: words.indexOf(word),
-    setNames: getWordMembershipInfo(word),
-  }));
+  const existingKeys = new Set(words.map(getWordKey));
+  selectedWordKeys = new Set([...selectedWordKeys].filter((key) => existingKeys.has(key)));
 
-  wordsList.innerHTML = visibleWords
-    .map(({ displayIndex, setNames, ...word }) => {
-      const membershipLabel = setNames.length ? `In set: ${setNames.join(', ')}` : 'Not in any set';
-      return `
-        <div class="word-row" data-word-index="${displayIndex}">
-          <button type="button" class="word-delete-action" data-word-index="${displayIndex}" aria-label="Delete word ${word.front || 'word'}">Delete</button>
-          <div class="word-content" data-word-index="${displayIndex}">
-            <div class="word-main">
-              <strong>${word.front || 'Untitled word'}</strong>
-              <span>${word.back || word.phrase || word.note || 'No definition yet'}</span>
-            </div>
-            ${word.phrase ? `<small class="word-phrase">${word.phrase}</small>` : ''}
-            <small class="word-set-status">${membershipLabel}</small>
+  wordsList.innerHTML = orderedWords
+    .map((word) => {
+      const key = getWordKey(word);
+      const index = words.indexOf(word);
+      const safeKey = escapeHtml(key);
+
+      if (!wordSelectMode && key === editingWordKey) {
+        return `
+          <div class="word-row is-editing" data-word-index="${index}" data-word-key="${safeKey}">
+            <form class="word-edit-form" data-word-key="${safeKey}">
+              <label><span>Word</span><input name="front" type="text" maxlength="80" value="${escapeHtml(word.front)}" required lang="uk-UA" autocapitalize="none" autocorrect="off" /></label>
+              <label><span>Meaning</span><input name="back" type="text" maxlength="120" value="${escapeHtml(word.back)}" required lang="en-US" /></label>
+              <label><span>Context sentence</span><input name="phrase" type="text" maxlength="200" value="${escapeHtml(word.phrase)}" lang="uk-UA" autocapitalize="sentences" autocorrect="off" /></label>
+              <label><span>Sentence translation</span><input name="phrase_translation" type="text" maxlength="200" value="${escapeHtml(word.phrase_translation)}" lang="en-US" /></label>
+              <label><span>Note</span><input name="note" type="text" maxlength="200" value="${escapeHtml(word.note)}" /></label>
+              <div class="word-edit-actions">
+                <button type="submit" class="mini">Save</button>
+                <button type="button" class="ghost mini word-edit-cancel">Cancel</button>
+              </div>
+            </form>
           </div>
+        `;
+      }
+
+      const setNames = getWordMembershipInfo(word);
+      const content = `
+        <div class="word-content" data-word-index="${index}">
+          <div class="word-main">
+            <strong>${escapeHtml(word.front) || 'Untitled word'}</strong>
+            <span>${escapeHtml(word.back || word.phrase || word.note) || 'No definition yet'}</span>
+          </div>
+          ${word.phrase ? `<small class="word-phrase">${escapeHtml(word.phrase)}</small>` : ''}
+          <small class="word-set-status">${escapeHtml(setNames.length ? `In set: ${setNames.join(', ')}` : 'Not in any set')}</small>
+          ${wordSelectMode ? '' : `<button type="button" class="ghost mini word-edit-button" data-word-key="${safeKey}">Edit</button>`}
+        </div>
+      `;
+
+      if (wordSelectMode) {
+        const isSelected = selectedWordKeys.has(key);
+        return `
+          <div class="word-row is-selectable${isSelected ? ' is-selected' : ''}" data-word-index="${index}" data-word-key="${safeKey}">
+            <input type="checkbox" class="word-select-box" tabindex="-1" aria-label="Select ${escapeHtml(word.front || 'word')}"${isSelected ? ' checked' : ''} />
+            ${content}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="word-row" data-word-index="${index}" data-word-key="${safeKey}">
+          <button type="button" class="word-delete-action" data-word-index="${index}" aria-label="Delete word ${escapeHtml(word.front || 'word')}">Delete</button>
+          ${content}
         </div>
       `;
     })
     .join('');
+
+  updateWordSelectionBar();
 
   wordsList.querySelectorAll('.word-delete-action').forEach((button) => {
     button.addEventListener('click', (event) => {
@@ -763,7 +897,50 @@ function renderWordList() {
     });
   });
 
-  wordsList.querySelectorAll('.word-row').forEach((row) => {
+  wordsList.querySelectorAll('.word-edit-button').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      editingWordKey = button.dataset.wordKey;
+      renderWordList();
+      wordsList.querySelector('.word-edit-form input')?.focus();
+    });
+  });
+
+  wordsList.querySelectorAll('.word-edit-form').forEach((form) => {
+    form.querySelector('.word-edit-cancel').addEventListener('click', () => {
+      editingWordKey = null;
+      renderWordList();
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const field = (name) => form.elements[name].value.trim();
+      const values = {
+        front: field('front'),
+        back: field('back'),
+        phrase: field('phrase'),
+        phrase_translation: field('phrase_translation'),
+        note: field('note'),
+      };
+      if (!values.front || !values.back) {
+        showStatus('Please enter both a word and its meaning.', 'error');
+        return;
+      }
+      if (!saveWordEdit(form.dataset.wordKey, values)) {
+        showStatus('Could not find that word to save.', 'error');
+        return;
+      }
+      editingWordKey = null;
+      renderWordList();
+      renderSetList();
+      showStatus('Word updated.', 'success');
+    });
+  });
+
+  wordsList.querySelectorAll('.word-row.is-selectable').forEach((row) => {
+    row.addEventListener('click', () => toggleWordSelection(row, row.dataset.wordKey));
+  });
+
+  wordsList.querySelectorAll('.word-row:not(.is-selectable):not(.is-editing)').forEach((row) => {
     let startX = 0;
     let currentX = 0;
     let isDragging = false;
@@ -784,6 +961,7 @@ function renderWordList() {
     };
 
     row.addEventListener('pointerdown', (event) => {
+      if (event.target.closest('button')) return;
       startX = event.clientX;
       currentX = event.clientX;
       isDragging = true;
@@ -1922,6 +2100,12 @@ function goNext() {
   renderCurrentCard();
 }
 
+function goPrevious() {
+  if (!currentCards.length) return;
+  currentIndex = (currentIndex - 1 + currentCards.length) % currentCards.length;
+  renderCurrentCard();
+}
+
 function openGoogleTranslateText(text, language = 'uk-UA') {
   if (!text) return;
 
@@ -2028,6 +2212,18 @@ refreshWordsButton.addEventListener('click', () => {
 
 if (deleteAllWordsButton) {
   deleteAllWordsButton.addEventListener('click', deleteAllWords);
+}
+
+if (selectWordsButton) {
+  selectWordsButton.addEventListener('click', () => setWordSelectMode(!wordSelectMode));
+}
+
+if (selectAllWordsButton) {
+  selectAllWordsButton.addEventListener('click', toggleSelectAllWords);
+}
+
+if (deleteSelectedWordsButton) {
+  deleteSelectedWordsButton.addEventListener('click', deleteSelectedWords);
 }
 
 if (wordSortSelect) {
@@ -2460,6 +2656,7 @@ setActiveTab('words');
 
 document.getElementById('flip-btn').addEventListener('click', flipCard);
 document.getElementById('next-btn').addEventListener('click', goNext);
+document.getElementById('prev-btn').addEventListener('click', goPrevious);
 document.getElementById('speak-btn').addEventListener('click', handleSpeak);
 flashcard.addEventListener('click', flipCard);
 

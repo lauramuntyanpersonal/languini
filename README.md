@@ -51,7 +51,7 @@ Browser (GitHub Pages)
                                   |
                                   +--> Google Gemini API                  AI paragraphs
         |
-        |--- audio --------> Google Translate text-to-speech              pronunciation
+        |--- audio --------> the device's built-in text-to-speech voices   pronunciation
 ```
 
 Everything is stored in the browser first. The cloud copy is a backup and the way to move between devices. If the cloud is unreachable, the app still works from local data.
@@ -161,7 +161,7 @@ Duplicates are merged when you upload more words later.
 
 Open a set and pick a mode.
 
-- **Study:** flashcards. Tap to flip, move to the next card, and tap the speaker to hear the word. Audio comes from Google Translate text-to-speech. If that fails, the browser's built-in speech is used, and as a last resort Google Translate opens in a new tab.
+- **Study:** flashcards. Tap to flip, move to the next card, and tap the speaker to hear the word. Audio uses the speech voices built into your phone or browser. If the device has no Ukrainian voice, Google Translate opens in a new tab instead.
 - **Word writing:** you see the English meaning and an example sentence, and type the Ukrainian word. Wrong words are re-queued so you see them again. Progress is saved so you can resume later, and a results screen lists your mistakes.
 - **AI paragraph (fill in the blanks):** the app sends up to 10 words from the set to the Edge Function, which asks Gemini to write a short Ukrainian paragraph with a blank for each word. You type the correct inflected or conjugated form in each blank. Answers are checked in the browser against the answer and alternatives Gemini returned. The English translation is requested (using `translate`) only the first time you tap the English button. Words already used are skipped until the whole set has been covered.
 - **Matching (smash) game:** 10 rounds. You get a word in English or Ukrainian (toggle in settings) and tap the matching word in a grid of choices. The score is your total time plus 2 seconds for every wrong tap. The best time is stored per user.
@@ -273,7 +273,7 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 - **The free Supabase project pauses itself.** Free Supabase projects are paused after about a week without activity. While paused, sync and the AI paragraph game fail and the project address stops responding, so it can look as if the project was deleted. Restore it from the Supabase dashboard (Restore project); the data is kept. Opening the app and syncing at least once a week prevents the pause.
 - **Last write wins.** If two devices change data at the same time, the later sync overwrites the earlier one.
 - **Storage is per web address.** Moving the site or renaming the repository starts devices with empty local data.
-- **Audio relies on an unofficial Google Translate endpoint**, which may stop working or be rate-limited.
+- **Audio needs a Ukrainian voice on the device.** The app uses the phone's built-in speech voices. The old Google Translate audio endpoint stopped working (it now returns 404), so it was removed.
 
 ## Troubleshooting
 
@@ -284,4 +284,4 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 | "Cloud read failed (401/403)" or "Cloud save failed" | The anon key in `config.js` is wrong, or the table or its policy is missing. Re-run `supabase-schema.sql`. |
 | AI paragraph game errors | Check that the function is deployed and `GEMINI_API_KEY` is set. Look at the function logs in the Supabase dashboard. |
 | Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in the page header. |
-| No audio | Check the phone is not on silent. The Google Translate audio endpoint may be blocked, in which case the app falls back to the built-in voice. |
+| No audio | Check the phone is not on silent. Then check the phone has a Ukrainian voice: on iPhone, Settings, Accessibility, Spoken Content, Voices, Ukrainian. Without one, the speaker button opens Google Translate instead. |

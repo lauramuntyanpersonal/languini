@@ -124,7 +124,6 @@ let selectedWordKeys = new Set();
 let editingWordKey = null;
 let isDraggingWordSelection = false;
 let draggingSelectionMode = true;
-let activeAudio = null;
 let contextInitialViewportHeight = null;
 let contextProgress = null;
 let contextQueue = [];
@@ -2117,39 +2116,26 @@ function openGoogleTranslateText(text, language = 'uk-UA') {
   window.open(translateUrl, '_blank', 'noopener,noreferrer');
 }
 
-function playGoogleTranslateAudio(text, language = 'uk-UA') {
-  if (!text) return;
+// Browsers load their speech voices asynchronously, so keep a cached list that updates itself.
+let speechVoices = [];
 
-  const cleanText = String(text).trim();
-  if (!cleanText) return;
+function loadSpeechVoices() {
+  if (!('speechSynthesis' in window)) return;
+  speechVoices = window.speechSynthesis.getVoices();
+}
 
-  if (activeAudio) {
-    activeAudio.pause();
-    activeAudio.currentTime = 0;
-  }
+if ('speechSynthesis' in window) {
+  loadSpeechVoices();
+  window.speechSynthesis.addEventListener?.('voiceschanged', loadSpeechVoices);
+}
 
-  const targetLanguage = language === 'uk-UA' ? 'uk' : 'en';
-  const googleUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&q=${encodeURIComponent(cleanText)}&tl=${targetLanguage}&total=1&idx=0&textlen=${cleanText.length}`;
-
-  const audio = new Audio(googleUrl);
-  activeAudio = audio;
-  audio.volume = 1;
-  audio.play().catch(() => {
-    if ('speechSynthesis' in window) {
-      const utterance = new SpeechSynthesisUtterance(cleanText);
-      utterance.lang = language;
-      utterance.rate = 0.95;
-      utterance.pitch = 1;
-      utterance.volume = 1;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utterance);
-      activeAudio = null;
-      return;
-    }
-
-    openGoogleTranslateText(cleanText, language);
-    activeAudio = null;
-  });
+function findSpeechVoice(language) {
+  const wanted = language.toLowerCase();
+  const prefix = wanted.slice(0, 2);
+  const normalized = (voice) => String(voice.lang || '').toLowerCase().replace('_', '-');
+  return speechVoices.find((voice) => normalized(voice) === wanted)
+    || speechVoices.find((voice) => normalized(voice).startsWith(prefix))
+    || null;
 }
 
 function speakText(text, language = 'uk-UA') {
@@ -2158,19 +2144,27 @@ function speakText(text, language = 'uk-UA') {
   const cleanText = String(text).trim();
   if (!cleanText) return;
 
-  const browserSpeechAvailable = 'speechSynthesis' in window && window.speechSynthesis && window.speechSynthesis.getVoices().length > 0;
-  if (browserSpeechAvailable) {
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.lang = language;
-    utterance.rate = 0.95;
-    utterance.pitch = 1;
-    utterance.volume = 1;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
+  if (!('speechSynthesis' in window)) {
+    openGoogleTranslateText(cleanText, language);
     return;
   }
 
-  playGoogleTranslateAudio(cleanText, language);
+  if (!speechVoices.length) loadSpeechVoices();
+  const voice = findSpeechVoice(language);
+
+  // The voice list is empty until the browser has loaded it, so only give up when it is loaded
+  // and has no voice for this language. Then Google Translate in a new tab is the last resort.
+  if (!voice && speechVoices.length) {
+    openGoogleTranslateText(cleanText, language);
+    return;
+  }
+
+  const utterance = new SpeechSynthesisUtterance(cleanText);
+  utterance.lang = voice ? voice.lang : language;
+  if (voice) utterance.voice = voice;
+  utterance.rate = 0.95;
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utterance);
 }
 
 function handleSpeak() {

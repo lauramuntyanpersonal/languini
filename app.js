@@ -865,7 +865,6 @@ function renderWordList() {
           </div>
           ${word.phrase ? `<small class="word-phrase">${escapeHtml(word.phrase)}</small>` : ''}
           <small class="word-set-status">${escapeHtml(setNames.length ? `In set: ${setNames.join(', ')}` : 'Not in any set')}</small>
-          ${wordSelectMode ? '' : `<button type="button" class="ghost mini word-edit-button" data-word-key="${safeKey}">Edit</button>`}
         </div>
       `;
 
@@ -881,7 +880,10 @@ function renderWordList() {
 
       return `
         <div class="word-row" data-word-index="${index}" data-word-key="${safeKey}">
-          <button type="button" class="word-delete-action" data-word-index="${index}" aria-label="Delete word ${escapeHtml(word.front || 'word')}">Delete</button>
+          <div class="word-row-actions">
+            <button type="button" class="word-edit-button" data-word-key="${safeKey}" aria-label="Edit word ${escapeHtml(word.front || 'word')}">Edit</button>
+            <button type="button" class="word-delete-action" data-word-index="${index}" aria-label="Delete word ${escapeHtml(word.front || 'word')}">Delete</button>
+          </div>
           ${content}
         </div>
       `;
@@ -944,7 +946,7 @@ function renderWordList() {
     let startX = 0;
     let currentX = 0;
     let isDragging = false;
-    const maxOffset = 96;
+    const maxOffset = 192;
 
     const applyOffset = (offset) => {
       const clamped = Math.max(-maxOffset, Math.min(0, offset));

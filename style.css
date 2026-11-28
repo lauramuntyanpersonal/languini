@@ -703,11 +703,6 @@ button.mini {
   pointer-events: none;
 }
 
-.word-edit-button {
-  justify-self: start;
-  margin-top: 2px;
-}
-
 .word-edit-form {
   display: grid;
   gap: 10px;
@@ -756,32 +751,46 @@ button.mini {
   touch-action: pan-y;
 }
 
-.word-delete-action {
+.word-row-actions {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   z-index: 3;
-  width: 96px;
+  width: 192px;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(180deg, #ff7b7b, #d93025);
-  color: white;
-  font-weight: 700;
-  border: 0;
-  border-radius: 12px;
-  cursor: pointer;
   opacity: 0;
   transform: translateX(100%);
   transition: transform 0.18s ease, opacity 0.18s ease;
   pointer-events: none;
 }
 
-.word-row.is-swiped .word-delete-action {
+.word-row.is-swiped .word-row-actions {
   opacity: 1;
   transform: translateX(0);
   pointer-events: auto;
+}
+
+.word-row-actions button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: white;
+  font-weight: 700;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.word-edit-button {
+  background: linear-gradient(180deg, #5b7bff, #2447f6);
+}
+
+.word-delete-action {
+  background: linear-gradient(180deg, #ff7b7b, #d93025);
+  border-radius: 0 12px 12px 0 !important;
 }
 
 .word-content {

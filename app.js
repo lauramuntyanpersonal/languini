@@ -2279,8 +2279,15 @@ async function speakUkrainianWithCloudVoice(text) {
 
   const requestId = speakRequestId + 1;
   speakRequestId = requestId;
-  window.speechSynthesis?.cancel();
   unlockCloudAudio();
+  // iOS only lets speech start from a tap, so also "touch" the speech engine now. That keeps the
+  // device-voice fallback audible if the cloud voice fails after the network request.
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+    const primer = new SpeechSynthesisUtterance(' ');
+    primer.volume = 0;
+    window.speechSynthesis.speak(primer);
+  }
   if (speakButton) {
     speakButton.disabled = true;
     speakButton.textContent = 'Loading...';

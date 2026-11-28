@@ -1484,6 +1484,7 @@ function openSet(setId) {
   currentIndex = 0;
   flipped = false;
   currentCards = set.cards || [];
+  prioritizeWordAudio(currentCards);
   app.classList.add('hidden');
   studyPanel.classList.remove('hidden');
   if (accountButton) accountButton.classList.add('hidden');
@@ -2195,6 +2196,26 @@ const AUDIO_PREFETCH_MAX_FAILURES = 3;
 let audioPrefetchWorkers = 0;
 let audioPrefetchFailures = 0;
 let audioPrefetchTimer = null;
+let audioPrefetchPaused = false;
+let audioSaveBroken = false;
+let audioReadyTexts = new Set();
+let audioTotalTexts = new Set();
+const audioStatus = document.getElementById('audio-status');
+
+function updateAudioStatus() {
+  if (!audioStatus) return;
+  const total = audioTotalTexts.size;
+  const ready = audioReadyTexts.size;
+  const working = audioPrefetchWorkers > 0 || audioPrefetchQueue.length > 0;
+  let message = '';
+  if (audioSaveBroken) message = "This browser can't save pronunciation audio, so words load each time you tap them.";
+  else if (!total) message = '';
+  else if (ready >= total) message = `Pronunciation audio: all ${total} ${total === 1 ? 'word is' : 'words are'} ready.`;
+  else if (working) message = `Preparing pronunciation audio: ${ready} of ${total} ready.`;
+  else if (audioPrefetchPaused) message = `Pronunciation audio paused at ${ready} of ${total}. It continues next time you open the app.`;
+  else message = `Pronunciation audio: ${ready} of ${total} ready.`;
+  audioStatus.textContent = message;
+}
 
 function audioText(text) {
   return String(text || '').trim().slice(0, 200);
@@ -2239,13 +2260,17 @@ async function readCachedKeys() {
 
 async function saveCachedClip(key, blob) {
   const db = await openAudioDb();
-  if (!db) return;
-  await new Promise((resolve) => {
-    const transaction = db.transaction(AUDIO_STORE, 'readwrite');
-    transaction.objectStore(AUDIO_STORE).put(blob, key);
-    transaction.oncomplete = resolve;
-    transaction.onerror = resolve;
-    transaction.onabort = resolve;
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const transaction = db.transaction(AUDIO_STORE, 'readwrite');
+      transaction.objectStore(AUDIO_STORE).put(blob, key);
+      transaction.oncomplete = () => resolve(true);
+      transaction.onerror = () => resolve(false);
+      transaction.onabort = () => resolve(false);
+    } catch (error) {
+      resolve(false);
+    }
   });
 }
 
@@ -2309,7 +2334,12 @@ function fetchAndCacheClip(text) {
   if (!audioInflight.has(key)) {
     const promise = fetchCloudClip(text)
       .then(async (clip) => {
-        await saveCachedClip(key, clip);
+        if (await saveCachedClip(key, clip)) {
+          audioReadyTexts.add(text);
+        } else {
+          audioSaveBroken = true;
+        }
+        updateAudioStatus();
         return clip;
       })
       .finally(() => audioInflight.delete(key));
@@ -2319,44 +2349,88 @@ function fetchAndCacheClip(text) {
 }
 
 async function runAudioPrefetchWorker() {
-  while (audioPrefetchQueue.length && audioPrefetchFailures < AUDIO_PREFETCH_MAX_FAILURES) {
+  while (audioPrefetchQueue.length && !audioSaveBroken && audioPrefetchFailures < AUDIO_PREFETCH_MAX_FAILURES) {
     const text = audioPrefetchQueue.shift();
     try {
-      if (!(await readCachedClip(audioKey(text)))) await fetchAndCacheClip(text);
+      if (await readCachedClip(audioKey(text))) {
+        audioReadyTexts.add(text);
+      } else {
+        await fetchAndCacheClip(text);
+      }
       audioPrefetchFailures = 0;
     } catch (error) {
       audioPrefetchFailures += 1;
     } finally {
       audioPrefetchQueued.delete(text);
+      updateAudioStatus();
     }
   }
 
   audioPrefetchWorkers -= 1;
   if (audioPrefetchWorkers === 0) {
     // After repeated failures (offline, out of credit) stop; the next change or app open tries again.
+    audioPrefetchPaused = audioPrefetchQueue.length > 0;
     audioPrefetchQueue.length = 0;
     audioPrefetchQueued.clear();
     audioPrefetchFailures = 0;
+    updateAudioStatus();
+  }
+}
+
+function startAudioPrefetchWorkers() {
+  if (audioSaveBroken) return;
+  while (audioPrefetchWorkers < AUDIO_PREFETCH_WORKERS && audioPrefetchWorkers < audioPrefetchQueue.length) {
+    audioPrefetchWorkers += 1;
+    runAudioPrefetchWorker();
   }
 }
 
 // Queues a pronunciation clip for every word in the word bank that does not have one yet.
 async function prefetchMissingWordAudio() {
-  if (!getConjugationFunctionUrl() || navigator.onLine === false) return;
+  if (!getConjugationFunctionUrl()) return;
   const savedKeys = await readCachedKeys();
-  if (!savedKeys) return; // Without a place to save clips, generating them would be wasted spend.
+  if (!savedKeys) {
+    audioSaveBroken = true; // Without a place to save clips, generating them would be wasted spend.
+    updateAudioStatus();
+    return;
+  }
 
+  audioTotalTexts = new Set();
+  audioReadyTexts = new Set();
   readWordBank().forEach((word) => {
     const text = audioText(word.front);
-    if (!text || audioPrefetchQueued.has(text) || savedKeys.has(audioKey(text))) return;
+    if (!text) return;
+    audioTotalTexts.add(text);
+    if (savedKeys.has(audioKey(text))) {
+      audioReadyTexts.add(text);
+      return;
+    }
+    if (audioPrefetchQueued.has(text)) return;
     audioPrefetchQueued.add(text);
     audioPrefetchQueue.push(text);
   });
 
-  while (audioPrefetchWorkers < AUDIO_PREFETCH_WORKERS && audioPrefetchWorkers < audioPrefetchQueue.length) {
-    audioPrefetchWorkers += 1;
-    runAudioPrefetchWorker();
-  }
+  audioPrefetchPaused = false;
+  updateAudioStatus();
+  if (navigator.onLine === false) return;
+  startAudioPrefetchWorkers();
+}
+
+// Moves the words of the set being opened to the front of the queue so they are ready first.
+function prioritizeWordAudio(cards) {
+  if (!getConjugationFunctionUrl() || audioSaveBroken) return;
+  const wanted = [...new Set((cards || []).map((card) => audioText(card.front)).filter((text) => text && !audioReadyTexts.has(text)))];
+  if (!wanted.length) return;
+
+  wanted.forEach((text) => {
+    const index = audioPrefetchQueue.indexOf(text);
+    if (index !== -1) audioPrefetchQueue.splice(index, 1);
+    audioPrefetchQueued.add(text);
+  });
+  audioPrefetchQueue.unshift(...wanted);
+  audioPrefetchPaused = false;
+  updateAudioStatus();
+  startAudioPrefetchWorkers();
 }
 
 function schedulePrefetchWordAudio() {

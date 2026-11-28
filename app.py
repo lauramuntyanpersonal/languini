@@ -24,33 +24,7 @@ def ensure_storage() -> None:
     DATA_DIR.mkdir(exist_ok=True)
     UPLOAD_DIR.mkdir(exist_ok=True)
     if not DATA_FILE.exists():
-        sample = {
-            "sets": [
-                {
-                    "id": "daily-ukrainian",
-                    "name": "Daily Ukrainian",
-                    "description": "A starter set with everyday vocabulary and sentence context.",
-                    "cards": [
-                        {
-                            "id": "card-1",
-                            "front": "привіт",
-                            "back": "hello",
-                            "phrase": "Привіт! Як справи?",
-                            "phrase_translation": "Hi! How are you?",
-                            "note": "Common greeting",
-                        },
-                        {
-                            "id": "card-2",
-                            "front": "дякую",
-                            "back": "thank you",
-                            "phrase": "Дякую за допомогу.",
-                            "phrase_translation": "Thank you for your help.",
-                            "note": "Useful polite phrase",
-                        },
-                    ],
-                }
-            ]
-        }
+        sample = {"sets": []}
         DATA_FILE.write_text(json.dumps(sample, ensure_ascii=False, indent=2), encoding="utf-8")
 
 

@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#2447f6" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Ukrainian Flashcards" />
+    <meta name="apple-mobile-web-app-title" content="Languini" />
     <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}" />
     <link rel="icon" href="{{ url_for('static', filename='icon-192.png') }}" />
-    <title>{{ study_set.name }} | Ukrainian Flashcards</title>
+    <title>{{ study_set.name }} | Languini</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
   </head>
   <body>
@@ -17,7 +17,6 @@
       <header class="topbar compact">
         <a href="{{ url_for('index') }}" class="back-link">←</a>
         <div class="study-heading">
-          <p class="eyebrow">Study set</p>
           <h1>{{ study_set.name }}</h1>
         </div>
       </header>

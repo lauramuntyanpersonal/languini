@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ukrainian-flashcards-v6';
+const CACHE_NAME = 'languini-v7';
 const ASSETS = [
   './',
   './style.css?v=20260912-1',

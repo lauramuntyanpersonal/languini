@@ -72,6 +72,7 @@ Everything is stored in the browser first. The cloud copy is a backup and the wa
 | `icon-192.png`, `icon-512.png`, `logo.png` | App icons and logo. |
 | `version.txt` | Version stamp. Changing it makes open copies reload with the new files (see [Releasing an update](#releasing-an-update)). |
 | `supabase-schema.sql` | SQL that creates the cloud sync table. Run once in Supabase. |
+| `supabase-audio-bucket.sql` | SQL that creates the public storage bucket for pronunciation clips. Run once in Supabase. |
 | `supabase/functions/validate-conjugation/index.ts` | Edge Function that talks to Google Gemini: AI paragraphs, translation and Ukrainian pronunciation audio. |
 | `.github/workflows/static.yml` | GitHub Action that deploys the site to GitHub Pages on every push to `main`. |
 | `app.py`, `requirements.txt`, `templates/`, `static/`, `data/` | Older Flask version of the app. Not used by the live site. See [Legacy Flask version](#legacy-flask-version). |
@@ -111,7 +112,7 @@ Data lives in two places.
 | `ukrainian-flashcards-word-sort-v1` | Word list sort preference. |
 | `ukrainian-flashcards-version` | Last seen `version.txt` value. |
 
-Saved pronunciation clips live separately, in the browser's IndexedDB database `languini-audio` (see [Pronunciation audio](#pronunciation-audio)). The **Update app** button does not clear them.
+Pronunciation clips live separately: on the server in the Supabase Storage bucket `pronunciations`, and as copies in the browser's IndexedDB database `languini-audio` (see [Pronunciation audio](#pronunciation-audio)). The **Update app** button does not clear them.
 
 The old project name is kept in these keys on purpose. Renaming them would make every existing user lose their local data.
 
@@ -191,10 +192,11 @@ Anyone who types the same username gets the same data, so pick something hard to
 | --- | --- | --- |
 | `generate` | `words`: up to 10 items of `{ infinitive, meaning, context }` | `{ paragraph, blanks: [{ index, infinitive, answer, alternatives }] }` |
 | `translate` | `paragraph` | `{ translation }` |
-| `speak` | `text`: up to 200 characters | `{ audio, mimeType }`: a base64 WAV clip (24 kHz, mono) |
+| `speak` | `text`: up to 200 characters | `{ audio, mimeType }`: a base64 WAV clip (24 kHz, mono). Returns the stored clip, or generates and stores it. |
+| `prepare` | `words`: up to 100 texts | `{ ready, queued }`: which words already have a stored clip, and which are being generated in the background |
 | anything else | `sentence`, `infinitive`, `typedAnswer`, `grammar` | `{ correct, correctedAnswer, explanation, grammarNote, confidence }` |
 
-The current app uses `generate`, `translate` and `speak`. Each costs a fraction of a cent, and the prompt is kept short for that reason. The last mode (AI answer validation) is still in the function but the browser now checks answers itself.
+The current app uses `generate`, `translate`, `speak` and `prepare`. Each costs a fraction of a cent, and the prompt is kept short for that reason. The last mode (AI answer validation) is still in the function but the browser now checks answers itself.
 
 Requests from the app go to `<supabaseUrl>/functions/v1/validate-conjugation`, sending the public anon key in the `apikey` and `Authorization` headers.
 
@@ -213,18 +215,21 @@ If the function returns `GEMINI_API_KEY is not configured`, the secret is missin
 
 The speaker button (**Hear it**) on a flashcard works like this:
 
-- **Ukrainian side:** the app asks the Edge Function (`speak` mode) to generate the word with Gemini text-to-speech (`gemini-3.8-flash-tts`, voice `Sulafat`, a clear and unhurried style). The app plays the returned WAV clip.
-- **Generated when the word is added:** as soon as words enter the word bank (upload, Add word, editing a word's Ukrainian text, or syncing words from the cloud), the app generates their clips in the background, three at a time. Tapping the speaker then just plays the saved clip, with no waiting. When the app opens it also checks for any word that is still missing a clip (for example if you closed the app during a big upload) and generates those. Opening a set moves that set's words to the front of the queue. A status line on the Words tab shows the progress ("Preparing pronunciation audio: 120 of 480 ready"), or that it paused after repeated failures and continues next time you open the app. If the browser cannot save clips at all, it says so and stops generating, so it never pays for the same word again and again.
-- **English side:** the device's built-in voice, which sounds fine for English.
-- **Saved on the device:** each clip is stored in the browser's IndexedDB (`languini-audio`), so a word is generated and paid for once per device. Replays, and the same word in other sets, cost nothing and work offline. Each device keeps its own clips, so a second device generates its own copy of every word (about $0.15 per 500 words), and clearing a site's data removes its clips.
-- **Cost:** about 25 audio tokens per second of audio at $9 per 1M tokens until 31 Dec 2026 ($18 from 1 Jan 2027), so roughly $0.0003 per word. A 500-word list costs about $0.15 once.
-- **If a clip is not ready:** tapping the speaker for a word that has no saved clip yet (for example one just added) generates it on the spot and the button briefly shows "Loading...".
-- **No device-voice fallback for Ukrainian:** if the cloud voice cannot be loaded (offline, out of credit, an error), the speaker button shows "Could not load, tap to retry" instead of switching to the poorer built-in voice, so a word never sounds different from one tap to the next. If the browser blocks playback, it shows "Tap again to play" and the next tap plays the saved clip. The background generation stops after a few failures in a row rather than retrying endlessly, and tries again the next time words change or the app opens.
+- **Ukrainian side:** a Gemini text-to-speech voice (`gemini-3.8-flash-tts`, voice `Sulafat`, a clear and unhurried style). **English side:** the device's built-in voice, which sounds fine for English.
+- **Generated on the server, in the background:** when the app opens, and whenever words change (upload, Add word, editing a word's Ukrainian text, syncing from the cloud), it sends the words that have no clip yet to the Edge Function (`prepare` mode). The function replies straight away and carries on generating the clips on the server, six at a time, so it keeps going **even if you close the app or your phone sleeps**. Opening a set asks for that set's words first.
+- **Shared by every device:** each clip is stored once in a public Supabase Storage bucket called `pronunciations` (named by a hash of the word text). A second device or a re-install downloads the same clip and never pays for it again.
+- **Saved on the device:** the first time a word is needed (or when you open its set), the app downloads the clip, which is a small file from Supabase's storage, and keeps a copy in the browser's IndexedDB (`languini-audio`). After that, playing it is instant and works offline. Clearing the site's data removes the copies; they are downloaded again for free.
+- **Progress line:** the Words tab shows "Preparing pronunciation audio on the server: 120 of 480 ready. You can close the app." and then "all 480 words are ready". While the app is open it checks again every 45 seconds. If the audio service cannot be reached it says so and tries again next time you open the app.
+- **If a clip is not ready yet:** tapping the speaker for a word the server has not finished (for example one you just added) generates it on the spot (`speak` mode) and the button briefly shows "Loading...".
+- **No device-voice fallback for Ukrainian:** if the cloud voice cannot be loaded (offline, out of credit, an error), the speaker button shows "Could not load, tap to retry" instead of switching to the poorer built-in voice, so a word never sounds different from one tap to the next. If the browser blocks playback, it shows "Tap again to play" and the next tap plays the saved clip.
+- **Cost:** about 25 audio tokens per second of audio at $9 per 1M tokens until 31 Dec 2026 ($18 from 1 Jan 2027), so roughly $0.0003 per word, paid once per word for all devices together. A 500-word list costs about $0.15.
 - **Why not only the device voice:** Safari on iPhone only passes the low-quality "compact" voice to websites, even when a better Enhanced voice is installed, so the built-in Ukrainian voice sounds poor.
+
+One-time setup: run `supabase-audio-bucket.sql` in the Supabase SQL editor to create the storage bucket, then redeploy the Edge Function (`supabase functions deploy validate-conjugation`). The function uses the project's own service key, which Supabase provides to Edge Functions automatically; nothing extra goes in the repo.
 
 Not yet confirmed: Google's documentation does not list Ukrainian in the model's language table, although the model detects the input language automatically. If the pronunciation sounds wrong, that is the likely cause.
 
-To change the voice or style, edit `TTS_VOICE` and the `style` text in `supabase/functions/validate-conjugation/index.ts`, redeploy the function, and bump `AUDIO_CACHE_VERSION` in `app.js` so saved clips are generated again with the new voice.
+To change the voice or style, edit `TTS_VOICE` and the `style` text in `supabase/functions/validate-conjugation/index.ts`, bump `TTS_CACHE_VERSION` there and `AUDIO_CACHE_VERSION` in `app.js` to the same new value (for example `v2`), and redeploy. New clips are then generated with the new voice; the old ones stay in storage unused.
 
 ## Deployment
 
@@ -262,7 +267,7 @@ To run your own copy:
 
 1. **Copy the code.** Fork or clone this repository.
 2. **Create a Supabase project** at supabase.com.
-3. **Create the table.** In the Supabase SQL editor, run the contents of `supabase-schema.sql`.
+3. **Create the table and the audio bucket.** In the Supabase SQL editor, run the contents of `supabase-schema.sql`, then `supabase-audio-bucket.sql`.
 4. **Update `config.js`** with your project's URL and anon key (Supabase dashboard, then Project Settings, then API).
 5. **Get a Gemini API key** from Google AI Studio, then deploy the Edge Function with the commands in [AI paragraph game](#ai-paragraph-game-supabase-edge-function).
 6. **Turn on GitHub Pages:** repository Settings, then Pages, then set Source to GitHub Actions.
@@ -307,4 +312,4 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 | "Cloud read failed (401/403)" or "Cloud save failed" | The anon key in `config.js` is wrong, or the table or its policy is missing. Re-run `supabase-schema.sql`. |
 | AI paragraph game errors | Check that the function is deployed and `GEMINI_API_KEY` is set. Look at the function logs in the Supabase dashboard. |
 | Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in the page header. |
-| No audio, or the speaker button says "Could not load, tap to retry" | Check the phone is not on silent and is online. If it keeps failing, check that the Edge Function is deployed with the `speak` mode, that `GEMINI_API_KEY` is set, and that your Gemini credit is not used up. Check the function logs in the Supabase dashboard. |
+| No audio, or the speaker button says "Could not load, tap to retry" | Check the phone is not on silent and is online. If it keeps failing, check that the Edge Function is deployed with the `speak` and `prepare` modes, that `supabase-audio-bucket.sql` was run, that `GEMINI_API_KEY` is set, and that your Gemini credit is not used up. Check the function logs in the Supabase dashboard. |

@@ -88,6 +88,31 @@ const listeningCheck = document.getElementById('listening-check');
 const listeningNext = document.getElementById('listening-next');
 const listeningScore = document.getElementById('listening-score');
 const listeningPlayAgain = document.getElementById('listening-play-again');
+const testGameStartButton = document.getElementById('test-game-start-btn');
+const testGame = document.getElementById('test-game');
+const testResults = document.getElementById('test-results');
+const testProgress = document.getElementById('test-progress');
+const testProgressBar = document.getElementById('test-progress-bar');
+const testMeaning = document.getElementById('test-meaning');
+const testFeedback = document.getElementById('test-feedback');
+const testNext = document.getElementById('test-next');
+const testAnswer = document.getElementById('test-answer');
+const testSubmit = document.getElementById('test-submit');
+const testResultsTitle = document.getElementById('test-results-title');
+const testResultsScore = document.getElementById('test-results-score');
+const testResultsMistakes = document.getElementById('test-results-mistakes');
+const testRetryButton = document.getElementById('test-retry-btn');
+const testRestartButton = document.getElementById('test-restart-btn');
+const lmatchGameStartButton = document.getElementById('lmatch-game-start-btn');
+const lmatchGame = document.getElementById('lmatch-game');
+const lmatchResults = document.getElementById('lmatch-results');
+const lmatchRoundLabel = document.getElementById('lmatch-round');
+const lmatchTimer = document.getElementById('lmatch-timer');
+const lmatchPlay = document.getElementById('lmatch-play');
+const lmatchGrid = document.getElementById('lmatch-grid');
+const lmatchFeedback = document.getElementById('lmatch-feedback');
+const lmatchScore = document.getElementById('lmatch-score');
+const lmatchPlayAgain = document.getElementById('lmatch-play-again');
 const restartGameButton = document.getElementById('restart-game-button');
 const flashcardProgress = document.getElementById('flashcard-progress');
 const flashcardProgressBar = document.getElementById('flashcard-progress-bar');
@@ -172,6 +197,15 @@ let smashTimerId = null;
 let smashState = null;
 let listeningState = null;
 let listeningRound = null;
+let testState = null;
+let lmatchState = null;
+let lmatchHeard = false;
+let lmatchTarget = null;
+let lmatchWrong = 0;
+let lmatchActiveSeconds = 0;
+let lmatchRoundStartedAt = 0;
+let lmatchTimerId = null;
+let testAnswered = false;
 let smashActiveSeconds = 0;
 let flashState = null;
 let activeGame = null;
@@ -1732,6 +1766,12 @@ function renderGameOptions() {
   const listening = readGameState('listening');
   if (listening && Array.isArray(listening.sentences) && !listening.finished && listening.roundIndex > 0) resumable.add('listening');
 
+  const lmatch = readGameState('lmatch');
+  if (lmatch && Array.isArray(lmatch.queue) && !lmatch.finished && lmatch.roundIndex > 0) resumable.add('lmatch');
+
+  const longTest = readGameState('longtest');
+  if (longTest && Array.isArray(longTest.queue) && !longTest.finished && longTest.position > 0) resumable.add('longtest');
+
   document.querySelectorAll('[data-progress]').forEach((element) => {
     element.textContent = resumable.has(element.dataset.progress) ? 'Resume' : '';
   });
@@ -1756,6 +1796,10 @@ function restartActiveGame() {
     startSmashGame(true);
   } else if (activeGame === 'listening') {
     startListeningGame(true);
+  } else if (activeGame === 'longtest') {
+    startLongTest(true);
+  } else if (activeGame === 'lmatch') {
+    startListeningMatch(true);
   }
 }
 
@@ -1763,6 +1807,8 @@ function showStudyOptions() {
   activeGame = null;
   hideListeningViews();
   if (listeningGameStartButton) listeningGameStartButton.classList.remove('hidden');
+  if (testGameStartButton) testGameStartButton.classList.remove('hidden');
+  if (lmatchGameStartButton) lmatchGameStartButton.classList.remove('hidden');
   renderGameOptions();
   window.clearInterval(smashTimerId);
   studyPanel.classList.remove('context-writing-active');
@@ -2174,6 +2220,7 @@ function saveListeningState() {
 }
 
 function hideListeningViews() {
+  hideTestViews();
   if (listeningGame) listeningGame.classList.add('hidden');
   if (listeningResults) listeningResults.classList.add('hidden');
   if (listeningGameStartButton) listeningGameStartButton.classList.add('hidden');
@@ -2322,6 +2369,7 @@ function advanceListeningGame() {
 async function startListeningGame(forceNew = false) {
   if (!currentCards.length) return;
   activeGame = 'listening';
+  hideTestViews();
   window.clearInterval(smashTimerId);
 
   app.classList.add('hidden');
@@ -2337,6 +2385,7 @@ async function startListeningGame(forceNew = false) {
   if (conjugationGameStartButton) conjugationGameStartButton.classList.add('hidden');
   if (smashGameStartButton) smashGameStartButton.classList.add('hidden');
   if (listeningGameStartButton) listeningGameStartButton.classList.add('hidden');
+  if (testGameStartButton) testGameStartButton.classList.add('hidden');
   if (studySetHeaderButton) studySetHeaderButton.classList.add('hidden');
   if (studySettingsButton) studySettingsButton.classList.remove('hidden');
   if (smashLanguageToggle) smashLanguageToggle.classList.add('hidden');
@@ -2375,6 +2424,337 @@ async function startListeningGame(forceNew = false) {
     saveListeningState();
   }
   renderListeningRound();
+}
+
+// ---------------- Long test ----------------
+// Every word in the set, one at a time: you see the English meaning and type the Ukrainian word.
+function normalizeTestAnswer(value) {
+  return normalizeAnswer(String(value || '').normalize('NFC').replace(/́/g, '').replace(/[’ʼ`´‘]/g, "'"));
+}
+
+// A word saved as "дякую / спасибі" is accepted with either form (or the whole text).
+function testAcceptedAnswers(card) {
+  const whole = normalizeTestAnswer(card.front);
+  const parts = String(card.front || '').split(/\s*[\/;,]\s*/).map(normalizeTestAnswer).filter(Boolean);
+  return [...new Set([whole, ...parts])];
+}
+
+function newTestState(onlyKeys) {
+  const keys = onlyKeys || [...new Set(currentCards.map(cardKey))];
+  return { queue: shuffledCopy(keys), position: 0, results: {}, round: 1, finished: false };
+}
+
+function loadTestState() {
+  const saved = readGameState('longtest');
+  if (!saved || saved.finished || !Array.isArray(saved.queue)) return null;
+  const validKeys = new Set(currentCards.map(cardKey));
+  const queue = saved.queue.filter((key) => validKeys.has(key));
+  if (!queue.length || (saved.position || 0) >= queue.length) return null;
+  return { ...saved, queue };
+}
+
+function saveTestState() {
+  saveGameState('longtest', testState);
+}
+
+function getTestCard() {
+  const key = testState.queue[testState.position];
+  return currentCards.find((card) => cardKey(card) === key) || null;
+}
+
+function renderTestCard() {
+  const card = getTestCard();
+  if (!card) {
+    finishLongTest();
+    return;
+  }
+  testAnswered = false;
+  const total = testState.queue.length;
+  testProgress.textContent = `Word ${testState.position + 1} of ${total}${testState.round > 1 ? ` · practice round ${testState.round}` : ''}`;
+  testProgressBar.style.width = `${(testState.position / total) * 100}%`;
+  testMeaning.textContent = card.back || '(no meaning saved)';
+  testFeedback.textContent = '';
+  testFeedback.className = 'status';
+  testNext.classList.add('hidden');
+  testAnswer.value = '';
+  testAnswer.readOnly = false;
+  testSubmit.disabled = false;
+  testAnswer.focus({ preventScroll: true });
+}
+
+function checkTestAnswer() {
+  if (testAnswered) {
+    advanceLongTest();
+    return;
+  }
+  const card = getTestCard();
+  if (!card || !testAnswer.value.trim()) return;
+
+  const isCorrect = testAcceptedAnswers(card).includes(normalizeTestAnswer(testAnswer.value));
+  testState.results[cardKey(card)] = isCorrect;
+  saveTestState();
+  testAnswered = true;
+  testAnswer.readOnly = true;
+  testFeedback.textContent = isCorrect ? 'Correct!' : `Not quite. The word is ${card.front}.`;
+  testFeedback.className = `status ${isCorrect ? 'success' : 'error'}`;
+  testNext.classList.remove('hidden');
+}
+
+function advanceLongTest() {
+  if (!testAnswered) return;
+  testState.position += 1;
+  if (testState.position >= testState.queue.length) {
+    finishLongTest();
+    return;
+  }
+  saveTestState();
+  renderTestCard();
+}
+
+function finishLongTest() {
+  testState.finished = true;
+  saveTestState();
+  const total = testState.queue.length;
+  const missedKeys = testState.queue.filter((key) => testState.results[key] === false);
+  const cardsByKey = new Map(currentCards.map((card) => [cardKey(card), card]));
+
+  testGame.classList.add('hidden');
+  testResults.classList.remove('hidden');
+  studyPanel.classList.remove('keyboard-visible');
+  testResultsTitle.textContent = missedKeys.length ? 'Test complete' : 'Perfect score! 🎉';
+  testResultsScore.textContent = `${total - missedKeys.length} of ${total} correct.`;
+  testResultsMistakes.innerHTML = missedKeys.length
+    ? `<strong>Words to practice</strong>${missedKeys.map((key) => cardsByKey.get(key)).filter(Boolean).map((card) => `<span>${escapeHtml(card.back)} - ${escapeHtml(card.front)}</span>`).join('')}`
+    : '<span>No mistakes.</span>';
+  testRetryButton.classList.toggle('hidden', missedKeys.length === 0);
+  testRetryButton.textContent = `Practice ${missedKeys.length} missed ${missedKeys.length === 1 ? 'word' : 'words'}`;
+  testRetryButton.dataset.keys = JSON.stringify(missedKeys);
+}
+
+function hideTestViews() {
+  window.clearInterval(lmatchTimerId);
+  if (lmatchGame) lmatchGame.classList.add('hidden');
+  if (lmatchResults) lmatchResults.classList.add('hidden');
+  if (lmatchGameStartButton) lmatchGameStartButton.classList.add('hidden');
+  if (testGame) testGame.classList.add('hidden');
+  if (testResults) testResults.classList.add('hidden');
+  if (testGameStartButton) testGameStartButton.classList.add('hidden');
+}
+
+function startLongTest(forceNew = false, onlyKeys = null, round = 1) {
+  if (!currentCards.length) return;
+  activeGame = 'longtest';
+  window.clearInterval(smashTimerId);
+  hideListeningViews();
+
+  app.classList.add('hidden');
+  studyPanel.classList.remove('hidden');
+  studyPanel.classList.add('context-writing-active');
+  studyPanel.classList.remove('keyboard-visible');
+  contextInitialViewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  if (tabBar) tabBar.classList.add('hidden');
+  if (navBackButton) navBackButton.classList.remove('hidden');
+  if (studyGameOptions) studyGameOptions.classList.add('hidden');
+  if (setReviewList) setReviewList.classList.add('hidden');
+  if (beginStudyButton) beginStudyButton.classList.add('hidden');
+  if (contextGameStartButton) contextGameStartButton.classList.add('hidden');
+  if (conjugationGameStartButton) conjugationGameStartButton.classList.add('hidden');
+  if (smashGameStartButton) smashGameStartButton.classList.add('hidden');
+  if (studySetHeaderButton) studySetHeaderButton.classList.add('hidden');
+  if (studySettingsButton) studySettingsButton.classList.remove('hidden');
+  if (smashLanguageToggle) smashLanguageToggle.classList.add('hidden');
+  if (contextGameEnd) contextGameEnd.classList.add('hidden');
+  if (studyTitle) studyTitle.classList.add('hidden');
+  if (flashcard) flashcard.classList.add('hidden');
+  if (studyActions) studyActions.classList.add('hidden');
+  if (studyFooter) studyFooter.classList.add('hidden');
+  if (contextGame) contextGame.classList.add('hidden');
+  if (contextResults) contextResults.classList.add('hidden');
+  if (conjugationGame) conjugationGame.classList.add('hidden');
+  if (smashGame) smashGame.classList.add('hidden');
+  if (smashResults) smashResults.classList.add('hidden');
+  testResults.classList.add('hidden');
+  testGame.classList.remove('hidden');
+
+  if (onlyKeys) {
+    testState = newTestState(onlyKeys);
+    testState.round = round;
+  } else {
+    testState = (!forceNew && loadTestState()) || newTestState();
+  }
+  saveTestState();
+  renderTestCard();
+}
+
+// ---------------- Listening Match ----------------
+// Hear a Ukrainian word (the word is not shown) and tap its English meaning, like Smash the Match.
+function newLmatchState() {
+  const previous = readGameState('lmatch');
+  const lastKeys = new Set(previous?.queue || []);
+  const keys = [...new Set(currentCards.map(cardKey))];
+  const queue = [
+    ...shuffledCopy(keys.filter((key) => !lastKeys.has(key))),
+    ...shuffledCopy(keys.filter((key) => lastKeys.has(key))),
+  ].slice(0, 10);
+  return { queue, roundIndex: 0, wrong: 0, activeSeconds: 0, finished: false };
+}
+
+function loadLmatchState() {
+  const saved = readGameState('lmatch');
+  if (!saved || saved.finished || !Array.isArray(saved.queue)) return null;
+  const validKeys = new Set(currentCards.map(cardKey));
+  const queue = saved.queue.filter((key) => validKeys.has(key));
+  if (!queue.length || (saved.roundIndex || 0) >= queue.length) return null;
+  return { ...saved, queue };
+}
+
+function saveLmatchState() {
+  lmatchState.wrong = lmatchWrong;
+  lmatchState.activeSeconds = lmatchActiveSeconds;
+  saveGameState('lmatch', lmatchState);
+}
+
+function renderLmatchRound() {
+  if (lmatchState.roundIndex >= lmatchState.queue.length) {
+    finishLmatchGame();
+    return;
+  }
+  const target = currentCards.find((card) => cardKey(card) === lmatchState.queue[lmatchState.roundIndex]);
+  if (!target) {
+    lmatchState.roundIndex += 1;
+    renderLmatchRound();
+    return;
+  }
+
+  // Tiles show English meanings, all different from each other, preferring the same kind of word.
+  const targetType = getSmashWordType(target);
+  const others = currentCards.filter((card) => card !== target && card.back && card.back !== target.back);
+  const ordered = [
+    ...shuffledCopy(others.filter((card) => getSmashWordType(card) === targetType)),
+    ...shuffledCopy(others.filter((card) => getSmashWordType(card) !== targetType)),
+  ];
+  const seen = new Set([target.back]);
+  const distractors = ordered.filter((card) => !seen.has(card.back) && seen.add(card.back)).slice(0, 8);
+  const choices = shuffledCopy([target, ...distractors]);
+
+  lmatchTarget = target;
+  lmatchHeard = false;
+  window.clearInterval(lmatchTimerId);
+  lmatchRoundLabel.textContent = `Round ${lmatchState.roundIndex + 1} of ${lmatchState.queue.length}`;
+  lmatchTimer.textContent = '0.0s';
+  lmatchFeedback.textContent = 'Press play and listen to the whole word first.';
+  lmatchFeedback.className = 'status';
+  lmatchGrid.innerHTML = choices.map((card) => `<button class="smash-choice" type="button" data-card-id="${escapeHtml(cardKey(card))}" disabled>${formatSmashLabel(card.back)}</button>`).join('');
+}
+
+// The tiles stay locked until the word has played once; the clock starts when they unlock.
+// If the sound cannot be loaded they unlock anyway so the game never gets stuck.
+function unlockLmatchTiles(target, message = '') {
+  if (lmatchTarget !== target || lmatchHeard) return;
+  lmatchHeard = true;
+  lmatchFeedback.textContent = message;
+  lmatchFeedback.className = 'status';
+  [...lmatchGrid.children].forEach((button) => { button.disabled = false; });
+  lmatchRoundStartedAt = performance.now();
+  window.clearInterval(lmatchTimerId);
+  lmatchTimerId = window.setInterval(() => {
+    lmatchTimer.textContent = `${((performance.now() - lmatchRoundStartedAt) / 1000).toFixed(1)}s`;
+  }, 100);
+}
+
+function playLmatchWord() {
+  if (!lmatchTarget) return;
+  const target = lmatchTarget;
+  speakUkrainianWithCloudVoice(target.front, lmatchPlay, '🔊 Play word', {
+    onEnded: () => unlockLmatchTiles(target),
+    onFailed: () => unlockLmatchTiles(target, 'The word could not be played, but you can still choose.'),
+  });
+}
+
+function handleLmatchChoice(event) {
+  const choice = event.target.closest('.smash-choice');
+  if (!choice || choice.disabled || !lmatchHeard) return;
+  choice.blur();
+  const isCorrect = choice.dataset.cardId === cardKey(lmatchTarget);
+  const elapsed = (performance.now() - lmatchRoundStartedAt) / 1000;
+  choice.disabled = true;
+
+  if (isCorrect) {
+    choice.classList.add('correct');
+    lmatchFeedback.textContent = `Correct! ${lmatchTarget.front}`;
+    lmatchFeedback.className = 'status success';
+    [...lmatchGrid.children].forEach((button) => { button.disabled = true; });
+    window.clearInterval(lmatchTimerId);
+    lmatchActiveSeconds += elapsed;
+    lmatchState.roundIndex += 1;
+    saveLmatchState();
+    window.setTimeout(() => {
+      if (activeGame === 'lmatch') renderLmatchRound();
+    }, 700);
+  } else {
+    lmatchWrong += 1;
+    saveLmatchState();
+    choice.classList.add('wrong');
+    lmatchFeedback.textContent = 'WRONG';
+    lmatchFeedback.className = 'status error';
+    window.setTimeout(() => {
+      choice.classList.remove('wrong');
+      choice.disabled = false;
+      lmatchFeedback.textContent = '';
+    }, 500);
+  }
+}
+
+function finishLmatchGame() {
+  window.clearInterval(lmatchTimerId);
+  lmatchGrid.innerHTML = '';
+  lmatchGame.classList.add('hidden');
+  lmatchResults.classList.remove('hidden');
+  const total = Number((lmatchActiveSeconds + lmatchWrong * 2).toFixed(1));
+  lmatchState.finished = true;
+  saveLmatchState();
+  lmatchScore.textContent = `Time: ${total.toFixed(1)} seconds (${lmatchWrong} wrong-click ${lmatchWrong === 1 ? 'penalty' : 'penalties'}, 2 seconds each)`;
+}
+
+function startListeningMatch(forceNew = false) {
+  if (!currentCards.length) return;
+  activeGame = 'lmatch';
+  window.clearInterval(smashTimerId);
+  hideListeningViews();
+
+  app.classList.add('hidden');
+  studyPanel.classList.remove('hidden');
+  studyPanel.classList.add('context-writing-active');
+  studyPanel.classList.remove('keyboard-visible');
+  if (tabBar) tabBar.classList.add('hidden');
+  if (navBackButton) navBackButton.classList.remove('hidden');
+  if (studyGameOptions) studyGameOptions.classList.add('hidden');
+  if (setReviewList) setReviewList.classList.add('hidden');
+  if (beginStudyButton) beginStudyButton.classList.add('hidden');
+  if (contextGameStartButton) contextGameStartButton.classList.add('hidden');
+  if (conjugationGameStartButton) conjugationGameStartButton.classList.add('hidden');
+  if (smashGameStartButton) smashGameStartButton.classList.add('hidden');
+  if (studySetHeaderButton) studySetHeaderButton.classList.add('hidden');
+  if (studySettingsButton) studySettingsButton.classList.remove('hidden');
+  if (smashLanguageToggle) smashLanguageToggle.classList.add('hidden');
+  if (contextGameEnd) contextGameEnd.classList.add('hidden');
+  if (studyTitle) studyTitle.classList.add('hidden');
+  if (flashcard) flashcard.classList.add('hidden');
+  if (studyActions) studyActions.classList.add('hidden');
+  if (studyFooter) studyFooter.classList.add('hidden');
+  if (contextGame) contextGame.classList.add('hidden');
+  if (contextResults) contextResults.classList.add('hidden');
+  if (conjugationGame) conjugationGame.classList.add('hidden');
+  if (smashGame) smashGame.classList.add('hidden');
+  if (smashResults) smashResults.classList.add('hidden');
+  lmatchResults.classList.add('hidden');
+  lmatchGame.classList.remove('hidden');
+
+  lmatchState = (!forceNew && loadLmatchState()) || newLmatchState();
+  lmatchWrong = lmatchState.wrong;
+  lmatchActiveSeconds = lmatchState.activeSeconds;
+  saveLmatchState();
+  renderLmatchRound();
 }
 
 function startSmashGame(forceNew = false) {
@@ -3338,6 +3718,35 @@ if (smashLanguageToggle) {
   });
 }
 
+if (lmatchGameStartButton) lmatchGameStartButton.addEventListener('click', () => startListeningMatch(false));
+if (lmatchPlayAgain) lmatchPlayAgain.addEventListener('click', () => startListeningMatch(true));
+if (lmatchPlay) lmatchPlay.addEventListener('click', playLmatchWord);
+if (lmatchGrid) lmatchGrid.addEventListener('click', handleLmatchChoice);
+if (testGameStartButton) testGameStartButton.addEventListener('click', () => startLongTest(false));
+if (testSubmit) testSubmit.addEventListener('click', checkTestAnswer);
+if (testNext) testNext.addEventListener('click', advanceLongTest);
+if (testRestartButton) testRestartButton.addEventListener('click', () => startLongTest(true));
+if (testRetryButton) {
+  testRetryButton.addEventListener('click', () => {
+    const keys = JSON.parse(testRetryButton.dataset.keys || '[]');
+    startLongTest(true, keys, (testState?.round || 1) + 1);
+  });
+}
+if (testAnswer) {
+  testAnswer.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      checkTestAnswer();
+    }
+  });
+  testAnswer.addEventListener('focus', () => {
+    updateContextKeyboardLayout();
+    window.setTimeout(updateContextKeyboardLayout, 250);
+  });
+  testAnswer.addEventListener('blur', () => {
+    if (!window.visualViewport) studyPanel.classList.remove('keyboard-visible');
+  });
+}
 if (listeningGameStartButton) listeningGameStartButton.addEventListener('click', () => startListeningGame(false));
 if (listeningPlayAgain) listeningPlayAgain.addEventListener('click', () => startListeningGame(true));
 if (listeningPlay) listeningPlay.addEventListener('click', playListeningSentence);

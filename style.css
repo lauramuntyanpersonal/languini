@@ -1684,3 +1684,77 @@ button.mini {
   color: var(--primary-dark);
   font-weight: 700;
 }
+
+/* Header with the logo, and the Settings tab */
+.site-header {
+  margin-bottom: 14px;
+  padding: 12px 12px 10px;
+  border-radius: 24px;
+  background: linear-gradient(180deg, #eaf0ff 0%, #ffffff 100%);
+  border: 1px solid rgba(36, 71, 246, 0.08);
+}
+
+.site-header .site-title-row {
+  position: relative;
+  justify-content: center;
+  min-height: 72px;
+}
+
+.site-header #nav-back-button {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.site-logo {
+  display: block;
+  width: auto;
+  height: 68px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 10px rgba(217, 48, 37, 0.22));
+}
+
+.settings-group {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #f8faff;
+}
+
+.settings-group h3 {
+  margin: 0;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-row small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+.settings-row .account-button {
+  flex: 0 0 auto;
+}
+
+.settings-group.upload-panel form {
+  display: grid;
+  gap: 12px;
+}
+
+.settings-row button {
+  white-space: nowrap;
+}

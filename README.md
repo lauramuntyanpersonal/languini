@@ -31,11 +31,10 @@ A mobile-friendly web app for learning Ukrainian vocabulary. Upload a word list,
 
 - **Words tab:** every word you have uploaded, sortable, with manual add, edit and delete. Swipe a word left to reveal **Edit** and **Delete**. Edit changes its meaning, example sentence, sentence translation or note (for example noun, pronoun or verb), and the change also applies to every set that contains the word. Or tap **Select** to tick several words (or **Select all**) and delete them together.
 - **Sets tab:** groups of words you study together. Sets can be built by hand or by splitting the word bank into chunks. Swipe a set left to reveal **Edit** and **Delete**. Both creating a set (**Add set**) and editing one show every word in your word bank with the sets it is already in, and the words that are in no set are listed first so you can see which ones still need a home. In the editor, tick the words that belong to the set and untick the ones to remove (they stay in your word bank), change the name, then **Save changes**. Adding words restarts the saved game progress for that set, since it was built for the old list.
-- **Upload tab:** import a CSV or JSON file, choose which rows to keep, and turn them into a set.
+- **Settings tab (bottom right):** your **user** (pick a username to sync words and progress between devices), **Update app**, and **Upload words** (import a CSV or JSON file, choose which rows to keep, and turn them into a set).
 - **Study mode:** flip flashcards, with audio pronunciation (a Gemini AI voice for Ukrainian, the device voice for English). Use **Previous** and **Next** to move through the cards.
 - **Games:** word writing, an AI-generated fill-in-the-blanks paragraph, and a timed word-matching game.
-- **Account button:** pick a username to sync words and progress between devices.
-- **Update app button:** in the page header; clears cached files and reloads the latest version.
+- **Update app:** in Settings; clears cached files and reloads the latest version.
 
 ## How it is put together
 
@@ -133,7 +132,7 @@ The table is created by `supabase-schema.sql`.
 
 ## Word file formats
 
-Upload a `.csv` or `.json` file on the Upload tab. Column names are matched loosely (for example `front`, `ukrainian`, `word` or `term` all work for the Ukrainian side).
+Upload a `.csv` or `.json` file in Settings, under Upload words. Column names are matched loosely (for example `front`, `ukrainian`, `word` or `term` all work for the Ukrainian side).
 
 ### CSV
 
@@ -182,11 +181,11 @@ Open a set and pick a mode. Every game shows its progress: a counter in the top 
 
 There are no passwords. A "username" is just the name of a row in the `flashcards_users` table.
 
-1. Tap the account button and enter a username. Only letters, numbers, `-` and `_` are kept.
+1. Open Settings and tap your user (the account button) to enter a username. Only letters, numbers, `-` and `_` are kept.
 2. The app looks for a cloud row with that name.
    - **Found:** the cloud data replaces what is on the device.
    - **Not found:** the app creates the row from whatever is on the device.
-3. After that, every change (adding words, editing sets, finishing a game) is pushed to the cloud automatically. "Sync now" in the account pop-up (tap the Account button) pulls the latest cloud data on demand. The app also pulls from the cloud automatically every time it opens or reloads, so tapping **Update app** in the header has the same effect.
+3. After that, every change (adding words, editing sets, finishing a game) is pushed to the cloud automatically. "Sync now" in the account pop-up (open Settings and tap your user) pulls the latest cloud data on demand. The app also pulls from the cloud automatically every time it opens or reloads, so tapping **Update app** in Settings has the same effect.
 
 Anyone who types the same username gets the same data, so pick something hard to guess. See [Known limitations](#known-limitations).
 
@@ -256,7 +255,7 @@ Phones can keep a stale copy of the app, so updates need a nudge:
 
 When the app opens, it fetches `version.txt` without caching. If the value differs from the one it last saw, the page reloads itself with the new files.
 
-The **Update app** button in the page header does a manual hard refresh: it deletes cached files, removes any service workers, and reloads.
+The **Update app** button in Settings does a manual hard refresh: it deletes cached files, removes any service workers, and reloads.
 
 `sw.js` and `static/sw.js` are not in use. If you ever turn the service worker back on, bump `CACHE_NAME` in `sw.js` whenever the cached file list changes.
 
@@ -317,5 +316,5 @@ It listens on port 5001 by default, or on the `PORT` environment variable.
 | Sync says "Failed to fetch", or the project address does not respond | The Supabase project is most likely paused (see [Known limitations](#known-limitations)). Open the Supabase dashboard and press Restore. It may also be deleted, or the URL in `config.js` is wrong. Check the project in the Supabase dashboard. |
 | "Cloud read failed (401/403)" or "Cloud save failed" | The anon key in `config.js` is wrong, or the table or its policy is missing. Re-run `supabase-schema.sql`. |
 | AI paragraph game errors | Check that the function is deployed and `GEMINI_API_KEY` is set. Look at the function logs in the Supabase dashboard. |
-| Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in the page header. |
+| Installed app shows an old version | Change `version.txt` and the `?v=` suffixes in `index.html`, push, then reopen the app. Or tap **Update app** in Settings. |
 | No audio, or the speaker button says "Could not load, tap to retry" | Check the phone is not on silent and is online. If it keeps failing, check that the Edge Function is deployed with the `speak` and `prepare` modes, that `supabase-audio-bucket.sql` was run, that `GEMINI_API_KEY` is set, and that your Gemini credit is not used up. Check the function logs in the Supabase dashboard. |

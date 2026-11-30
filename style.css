@@ -1449,3 +1449,107 @@ button.mini {
     border-radius: 20px;
   }
 }
+
+/* Game progress, flashcard progress and results, leaderboard */
+.study-game-progress {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: right;
+}
+
+.game-restart-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.game-restart-row.hidden {
+  display: none;
+}
+
+.flashcard-progress {
+  display: block;
+  margin: 6px 0 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.progress-track {
+  width: 100%;
+  height: 6px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+
+.study-nav-row.hidden {
+  display: none;
+}
+
+.flashcard-results {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--panel);
+}
+
+.flashcard-results.hidden {
+  display: none;
+}
+
+.flashcard-results h3,
+.flashcard-results p {
+  margin: 0;
+}
+
+.flashcard-results-list {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.flashcard-results-list span {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--panel-alt);
+}
+
+.smash-leaderboard-title {
+  margin: 14px 0 6px;
+}
+
+.smash-leaderboard {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 0 0 0 22px;
+  text-align: left;
+}
+
+.smash-leaderboard li {
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+.smash-leaderboard li.current {
+  background: #e3ebff;
+  font-weight: 700;
+}

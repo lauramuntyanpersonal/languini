@@ -50,6 +50,24 @@ const TTS_BUCKET = "pronunciations";
 const TTS_PREPARE_MAX_WORDS = 100;
 const TTS_CONCURRENCY = 6;
 
+// Google limits how many speech requests a project may make per day. Remember when it said to wait so
+// the server stops asking (and the app can tell the user) instead of failing every word one by one.
+class RateLimitError extends Error {
+  retryAfterSeconds: number;
+  constructor(message: string, retryAfterSeconds: number) {
+    super(message);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+function parseRetryAfterSeconds(message: string) {
+  const match = message.match(/retry in (?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s)?/i);
+  const seconds = match ? Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0) : 0;
+  return seconds > 0 ? Math.ceil(seconds) : 3600;
+}
+
+let rateLimitedUntil = 0;
+
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | undefined;
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -129,6 +147,10 @@ async function generateClips(texts: string[], apiKey: string) {
         await ensureClip(text, apiKey);
       } catch (error) {
         console.error(`Pronunciation for "${text}" failed:`, String(error));
+        if (error instanceof RateLimitError) {
+          rateLimitedUntil = Date.now() + error.retryAfterSeconds * 1000;
+          queue.splice(0).forEach((waiting) => generating.delete(waiting));
+        }
       }
     }
   };
@@ -152,7 +174,7 @@ async function speakWithGemini(text: string, apiKey: string) {
         content: [{
           type: "text",
           text,
-          annotations: [{ type: "speech_metadata", style: "clear and unhurried, for a language learner" }],
+          annotations: [{ type: "speech_metadata", style: "Speak in Ukrainian, not Russian, with correct Ukrainian pronunciation. Clear and unhurried, for a language learner." }],
         }],
       }],
       response_format: { type: "audio", mime_type: "audio/wav" },
@@ -161,7 +183,9 @@ async function speakWithGemini(text: string, apiKey: string) {
   });
 
   if (!response.ok) {
-    throw new Error(await response.text());
+    const message = await response.text();
+    if (response.status === 429) throw new RateLimitError(message, parseRetryAfterSeconds(message));
+    throw new Error(message);
   }
 
   const data = await response.json();
@@ -196,7 +220,7 @@ Return JSON only:
 Rules:
 - Each placeholder has exactly one blanks entry, and each vocabulary item is one blank.
 - Verbs: the answer is an inflected form, never the infinitive. Nouns and adjectives: use a declined form.
-- The paragraph must be natural Ukrainian, with no explanations inside it.
+- The paragraph must be natural Ukrainian, never Russian, with no explanations inside it. Use Ukrainian spelling and vocabulary only.
 - "alternatives" lists other correct forms, usually empty.
 `;
       const exercise = await askGemini(prompt, apiKey, 900);
@@ -228,12 +252,13 @@ Rules:
       const ready = texts.filter((_, index) => stored[index]);
       const queued = texts.filter((_, index) => !stored[index]);
       const toGenerate = queued.filter((text) => !generating.has(text));
-      if (toGenerate.length) {
+      const retryAfterSeconds = Math.max(0, Math.ceil((rateLimitedUntil - Date.now()) / 1000));
+      if (toGenerate.length && retryAfterSeconds === 0) {
         await assertClipStorageReady();
         toGenerate.forEach((text) => generating.add(text));
         runInBackground(generateClips(toGenerate, apiKey));
       }
-      return new Response(JSON.stringify({ ready, queued }), { headers: jsonHeaders });
+      return new Response(JSON.stringify({ ready, queued, paused: retryAfterSeconds > 0, retryAfterSeconds }), { headers: jsonHeaders });
     }
 
     if (body.mode === "translate") {

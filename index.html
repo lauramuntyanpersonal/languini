@@ -8,11 +8,11 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Languini" />
     <title>Languini</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=20261128-17" />
-    <link rel="icon" href="./icon-192.png?v=20261128-17" type="image/png" sizes="192x192" />
-    <link rel="apple-touch-icon" href="./icon-192.png?v=20261128-17" sizes="192x192" type="image/png" />
-    <link rel="apple-touch-icon" href="./icon-512.png?v=20261128-17" sizes="512x512" type="image/png" />
-    <link rel="stylesheet" href="./style.css?v=20261128-17" />
+    <link rel="manifest" href="./manifest.webmanifest?v=20261129-1" />
+    <link rel="icon" href="./icon-192.png?v=20261129-1" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="./icon-192.png?v=20261129-1" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="./icon-512.png?v=20261129-1" sizes="512x512" type="image/png" />
+    <link rel="stylesheet" href="./style.css?v=20261129-1" />
   </head>
   <body>
     <div id="username-modal" class="username-modal hidden" aria-live="polite">
@@ -175,6 +175,7 @@
               <button id="study-settings-button" class="ghost mini" type="button">Settings</button>
               <div id="study-settings-menu" class="study-settings-menu hidden">
                 <button id="shuffle-cards-button" class="secondary mini" type="button">Shuffle cards</button>
+                <button id="restart-game-button" class="ghost mini hidden" type="button">Start over</button>
                 <button id="context-game-end" class="ghost mini hidden" type="button">End game</button>
                 <button id="smash-language-toggle" class="ghost mini hidden" type="button">Prompt: English</button>
               </div>
@@ -184,10 +185,11 @@
 
         <div id="set-review-list" class="set-review-list hidden"></div>
         <div id="study-game-options" class="study-game-options">
-          <button id="begin-study-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">▣</span><span>Study Flashcards</span></button>
-          <button id="context-game-start-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">✎</span><span>Write the Context Word</span></button>
-          <button id="conjugation-game-start-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">文</span><span>Conjugation Station</span></button>
-          <button id="smash-game-start-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">✦</span><span>Smash the Match</span></button>
+          <button id="begin-study-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">▣</span><span>Study Flashcards</span><small class="study-game-progress" data-progress="flashcards"></small></button>
+          <button id="context-game-start-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">✎</span><span>Write the Context Word</span><small class="study-game-progress" data-progress="context"></small></button>
+          <button id="conjugation-game-start-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">文</span><span>Conjugation Station</span><small class="study-game-progress" data-progress="conjugation"></small></button>
+          <button id="smash-game-start-btn" class="study-game-option secondary hidden" type="button"><span class="study-game-icon" aria-hidden="true">✦</span><span>Smash the Match</span><small class="study-game-progress" data-progress="smash"></small></button>
+          <div id="game-restart-row" class="game-restart-row hidden"></div>
         </div>
 
         <div id="context-game" class="context-game hidden">
@@ -221,7 +223,7 @@
           <p id="conjugation-game-feedback" class="status" aria-live="polite"></p>
           <div id="conjugation-game-sentence" class="context-game-phrase conjugation-paragraph"></div>
           <div class="conjugation-game-actions">
-            <button id="conjugation-new-paragraph" class="secondary mini hidden" type="button">New paragraph</button>
+            <button id="conjugation-new-paragraph" class="secondary mini" type="button">New paragraph</button>
             <button id="conjugation-game-submit" class="context-submit-button" type="button" aria-label="Validate answers" title="Fill every blank first" disabled>→</button>
           </div>
         </div>
@@ -239,12 +241,16 @@
           <h3>You finished the game!</h3>
           <p id="smash-score"></p>
           <p id="smash-high-score"></p>
+          <h4 class="smash-leaderboard-title">Leaderboard for this set</h4>
+          <ol id="smash-leaderboard" class="smash-leaderboard"></ol>
           <button id="smash-play-again" class="primary" type="button">Play again</button>
         </div>
 
         <div id="flashcard" class="flashcard" aria-live="polite">
           <div class="card-side front-side">
             <span class="badge">Front</span>
+            <span id="flashcard-progress" class="flashcard-progress"></span>
+            <div class="progress-track" aria-hidden="true"><div id="flashcard-progress-bar" class="progress-bar"></div></div>
             <h2 id="front-text">Loading...</h2>
           </div>
           <div class="card-side back-side hidden" id="back-side">
@@ -259,9 +265,21 @@
         <div class="study-actions">
           <button id="speak-btn" class="secondary" type="button">🔊 Hear it</button>
           <button id="flip-btn" type="button">Flip card</button>
-          <div class="study-nav-row">
+          <div id="rate-row" class="study-nav-row hidden">
+            <button id="learning-btn" class="secondary" type="button">↻ Still learning</button>
+            <button id="know-btn" class="success" type="button">✓ Got it</button>
+          </div>
+          <div id="nav-row" class="study-nav-row">
             <button id="prev-btn" class="secondary" type="button">← Previous</button>
             <button id="next-btn" class="secondary" type="button">Next →</button>
+          </div>
+          <div id="flashcard-results" class="flashcard-results hidden">
+            <p class="game-kicker">Flashcards</p>
+            <h3 id="flashcard-results-title"></h3>
+            <p id="flashcard-results-summary"></p>
+            <div id="flashcard-results-list" class="flashcard-results-list"></div>
+            <button id="flashcard-review-btn" class="primary hidden" type="button"></button>
+            <button id="flashcard-restart-btn" class="secondary" type="button">Start over</button>
           </div>
         </div>
       </section>
@@ -352,6 +370,6 @@
         });
       }
     </script>
-    <script src="./app.js?v=20261128-17"></script>
+    <script src="./app.js?v=20261129-1"></script>
   </body>
 </html>

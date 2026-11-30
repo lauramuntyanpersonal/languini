@@ -4,6 +4,9 @@ const USERNAME_KEY = 'ukrainian-flashcards-username-v1';
 const CONTEXT_PROGRESS_KEY = 'ukrainian-flashcards-context-progress-v1';
 const CONJUGATION_USED_WORDS_KEY = 'ukrainian-flashcards-conjugation-used-v1';
 const SMASH_HIGH_SCORE_KEY = 'ukrainian-flashcards-smash-high-score-v1';
+const SMASH_SCORES_KEY = 'ukrainian-flashcards-smash-scores-v1';
+const GAME_STATE_KEY = 'ukrainian-flashcards-game-state-v1';
+const CONJUGATION_HISTORY_KEY = 'ukrainian-flashcards-conjugation-history-v1';
 
 const demoSets = [];
 
@@ -69,6 +72,20 @@ const smashResults = document.getElementById('smash-results');
 const smashScore = document.getElementById('smash-score');
 const smashHighScore = document.getElementById('smash-high-score');
 const smashPlayAgain = document.getElementById('smash-play-again');
+const smashLeaderboard = document.getElementById('smash-leaderboard');
+const restartGameButton = document.getElementById('restart-game-button');
+const gameRestartRow = document.getElementById('game-restart-row');
+const flashcardProgress = document.getElementById('flashcard-progress');
+const flashcardProgressBar = document.getElementById('flashcard-progress-bar');
+const rateRow = document.getElementById('rate-row');
+const knowButton = document.getElementById('know-btn');
+const learningButton = document.getElementById('learning-btn');
+const flashcardResults = document.getElementById('flashcard-results');
+const flashcardResultsTitle = document.getElementById('flashcard-results-title');
+const flashcardResultsSummary = document.getElementById('flashcard-results-summary');
+const flashcardResultsList = document.getElementById('flashcard-results-list');
+const flashcardReviewButton = document.getElementById('flashcard-review-btn');
+const flashcardRestartButton = document.getElementById('flashcard-restart-btn');
 const conjugationGameTitle = document.getElementById('conjugation-game-title');
 const conjugationEnglishToggle = document.getElementById('conjugation-english-toggle');
 const conjugationGameEnglish = document.getElementById('conjugation-game-english');
@@ -138,6 +155,11 @@ let smashPromptLanguage = 'en';
 let smashCurrentTarget = null;
 let smashRoundStartedAt = 0;
 let smashTimerId = null;
+let smashState = null;
+let smashActiveSeconds = 0;
+let flashState = null;
+let activeGame = null;
+let conjugationCompleted = false;
 
 function readConjugationUsedWords() {
   try {
@@ -176,6 +198,71 @@ function formatSmashLabel(value) {
   const escaped = escapeHtml(text);
   if (text.length <= 14) return escaped;
   return escaped.replace(/(.{10})(?=.)/g, '$1-<wbr>');
+}
+
+function cardKey(card) {
+  return card.id || getWordKey(card);
+}
+
+function readScopedObject(baseKey) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(getScopedKey(baseKey)) || '{}');
+    return stored && typeof stored === 'object' ? stored : {};
+  } catch (error) {
+    return {};
+  }
+}
+
+// Where each game was left, per set. Kept on this device only.
+function readGameState(game, setId = currentSetId) {
+  return readScopedObject(GAME_STATE_KEY)[setId]?.[game] || null;
+}
+
+function saveGameState(game, state) {
+  const all = readScopedObject(GAME_STATE_KEY);
+  all[currentSetId] = { ...(all[currentSetId] || {}), [game]: state };
+  localStorage.setItem(getScopedKey(GAME_STATE_KEY), JSON.stringify(all));
+}
+
+function clearGameState(game) {
+  const all = readScopedObject(GAME_STATE_KEY);
+  if (all[currentSetId]) delete all[currentSetId][game];
+  localStorage.setItem(getScopedKey(GAME_STATE_KEY), JSON.stringify(all));
+}
+
+function readSmashScores() {
+  return readScopedObject(SMASH_SCORES_KEY);
+}
+
+// Combines two leaderboards (for example this device and the cloud), keeping the 10 best per set.
+function mergeSmashScores(first, second) {
+  const merged = {};
+  [first, second].forEach((source) => {
+    Object.entries(source && typeof source === 'object' ? source : {}).forEach(([setId, entries]) => {
+      const seen = new Set((merged[setId] || []).map((entry) => `${entry.date}|${entry.score}`));
+      (Array.isArray(entries) ? entries : []).forEach((entry) => {
+        if (!entry || !Number.isFinite(entry.score) || seen.has(`${entry.date}|${entry.score}`)) return;
+        seen.add(`${entry.date}|${entry.score}`);
+        merged[setId] = [...(merged[setId] || []), entry];
+      });
+    });
+  });
+  Object.keys(merged).forEach((setId) => {
+    merged[setId] = merged[setId].sort((a, b) => a.score - b.score).slice(0, 10);
+  });
+  return merged;
+}
+
+function readConjugationHistory() {
+  return readScopedObject(CONJUGATION_HISTORY_KEY);
+}
+
+// Remembers the paragraphs made by Conjugation Station so other games can reuse them.
+function recordConjugationHistory(exercise) {
+  const all = readConjugationHistory();
+  const entry = { paragraph: exercise.paragraph, blanks: exercise.blanks, translation: exercise.translation || '', createdAt: Date.now() };
+  all[currentSetId] = [entry, ...(all[currentSetId] || [])].slice(0, 30);
+  localStorage.setItem(getScopedKey(CONJUGATION_HISTORY_KEY), JSON.stringify(all));
 }
 
 function readContextProgress() {
@@ -314,6 +401,7 @@ async function syncUserDataFromCloud() {
     localStorage.setItem(getScopedKey(STORAGE_KEY), JSON.stringify(Array.isArray(data.sets) ? data.sets : []));
     localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify(data.contextProgress || {}));
     localStorage.setItem(getScopedKey(CONJUGATION_USED_WORDS_KEY), JSON.stringify(data.conjugationUsedWords || {}));
+    localStorage.setItem(getScopedKey(SMASH_SCORES_KEY), JSON.stringify(mergeSmashScores(readSmashScores(), data.smashScores)));
     scheduleSyncWordAudio();
 
     return data;
@@ -333,6 +421,7 @@ async function syncUserDataToCloud() {
     const localSets = readSets();
     const contextProgress = readScopedJson(CONTEXT_PROGRESS_KEY, {});
     const conjugationUsedWords = readScopedJson(CONJUGATION_USED_WORDS_KEY, {});
+    const smashScores = readSmashScores();
     const payload = {
       username,
       data: {
@@ -340,6 +429,7 @@ async function syncUserDataToCloud() {
         sets: Array.isArray(localSets) ? localSets : [],
         contextProgress,
         conjugationUsedWords,
+        smashScores,
       },
     };
 
@@ -1501,6 +1591,7 @@ function openSet(setId) {
 }
 
 function showMainView() {
+  activeGame = null;
   window.clearInterval(smashTimerId);
   studyPanel.classList.add('hidden');
   studyPanel.classList.remove('context-writing-active');
@@ -1572,14 +1663,17 @@ function showSetReviewMode() {
 
 function renderContextResults() {
   const total = contextProgress?.total || currentCards.length;
-  const correct = contextProgress?.correct || 0;
-  const mistakes = Object.values(contextProgress?.mistakes || {})
-    .sort((a, b) => b.count - a.count);
+  const firstTry = contextProgress?.firstTry || {};
+  const correct = Object.values(firstTry).filter(Boolean).length;
+  const missed = Object.entries(firstTry)
+    .filter(([, wasCorrect]) => !wasCorrect)
+    .map(([key]) => contextProgress.mistakes?.[key])
+    .filter(Boolean);
 
-  contextResultsScore.textContent = `${correct} correct out of ${total} words`;
-  contextResultsMistakes.innerHTML = mistakes.length
-    ? `<strong>Most common mistakes</strong>${mistakes.slice(0, 5).map((mistake) => `<span>${mistake.front} - ${mistake.back}: ${mistake.count} mistake${mistake.count === 1 ? '' : 's'}</span>`).join('')}`
-    : '<span>No mistakes recorded yet.</span>';
+  contextResultsScore.textContent = `${correct} correct on the first try out of ${total} words`;
+  contextResultsMistakes.innerHTML = missed.length
+    ? `<strong>Missed in the first round</strong>${missed.map((word) => `<span>${escapeHtml(word.front)} - ${escapeHtml(word.back)}</span>`).join('')}`
+    : '<span>No mistakes in the first round.</span>';
 }
 
 function showContextResults(completed = false) {
@@ -1603,7 +1697,88 @@ function showContextResults(completed = false) {
   renderContextResults();
 }
 
+const GAME_NAMES = { flashcards: 'Flashcards', context: 'Context word', conjugation: 'Conjugation', smash: 'Smash the Match' };
+
+// Shows "Continue" progress on each game button and a Start over button for games with saved progress.
+function renderGameOptions() {
+  const progress = {};
+  const restartable = [];
+
+  const flash = readGameState('flashcards');
+  if (flash && Array.isArray(flash.queue) && flash.queue.length) {
+    restartable.push('flashcards');
+    progress.flashcards = flash.complete ? 'Finished' : (flash.position > 0 || flash.round > 1)
+      ? `Continue · card ${flash.position + 1} of ${flash.queue.length}` : '';
+  }
+
+  const context = readContextProgress()[currentSetId];
+  if (context && Array.isArray(context.queue) && (context.position > 0 || context.complete)) {
+    restartable.push('context');
+    progress.context = context.complete ? 'Finished' : `Continue · ${context.position} of ${context.queue.length}`;
+  }
+
+  const smash = readGameState('smash');
+  if (smash && Array.isArray(smash.queue) && (smash.roundIndex > 0 || smash.finished)) {
+    if (!smash.finished) {
+      restartable.push('smash');
+      progress.smash = `Continue · round ${smash.roundIndex + 1} of ${smash.queue.length}`;
+    }
+  }
+
+  const conjugation = readGameState('conjugation');
+  if (conjugation?.exercise && !conjugation.completed) {
+    restartable.push('conjugation');
+    progress.conjugation = 'Continue · paragraph in progress';
+  }
+
+  document.querySelectorAll('[data-progress]').forEach((element) => {
+    element.textContent = progress[element.dataset.progress] || '';
+  });
+
+  if (gameRestartRow) {
+    gameRestartRow.classList.toggle('hidden', restartable.length === 0);
+    gameRestartRow.innerHTML = restartable.length
+      ? `<span>Start over:</span>${restartable.map((game) => `<button type="button" class="ghost mini" data-restart="${game}">${GAME_NAMES[game]}</button>`).join('')}`
+      : '';
+  }
+}
+
+function resetGameProgress(game) {
+  if (game === 'context') {
+    const all = readContextProgress();
+    delete all[currentSetId];
+    localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify(all));
+    if (getCloudConfig()) syncUserDataToCloud();
+    return;
+  }
+  clearGameState(game);
+}
+
+function restartActiveGame() {
+  if (!activeGame || !window.confirm('Start this game over?')) return;
+  if (studySettingsMenu) studySettingsMenu.classList.add('hidden');
+
+  if (activeGame === 'flashcards') {
+    restartFlashcards();
+  } else if (activeGame === 'context') {
+    contextProgress = buildContextProgress(null);
+    contextQueue = contextProgress.queue;
+    saveContextProgress();
+    contextResults.classList.add('hidden');
+    contextGame.classList.remove('hidden');
+    studyPanel.classList.add('context-writing-active');
+    currentIndex = 0;
+    renderContextGameCard();
+  } else if (activeGame === 'smash') {
+    startSmashGame(true);
+  } else if (activeGame === 'conjugation') {
+    startConjugationGame(true);
+  }
+}
+
 function showStudyOptions() {
+  activeGame = null;
+  renderGameOptions();
   window.clearInterval(smashTimerId);
   studyPanel.classList.remove('context-writing-active');
   studyPanel.classList.remove('keyboard-visible');
@@ -1651,6 +1826,8 @@ function beginStudySession() {
   if (flashcard) flashcard.classList.remove('hidden');
   if (studyActions) studyActions.classList.remove('hidden');
   if (studyFooter) studyFooter.classList.remove('hidden');
+  activeGame = 'flashcards';
+  flashState = loadFlashState();
   renderCurrentCard();
 }
 
@@ -1734,6 +1911,7 @@ function startContextWritingGame() {
   if (smashResults) smashResults.classList.add('hidden');
   if (contextGameEnd) contextGameEnd.classList.remove('hidden');
   if (contextResults) contextResults.classList.add('hidden');
+  activeGame = 'context';
   const savedProgress = readContextProgress()[currentSetId];
   contextProgress = buildContextProgress(savedProgress);
   contextQueue = contextProgress.queue;
@@ -1807,6 +1985,7 @@ async function requestConjugationExercise() {
   usedWords[currentSetId] = [...new Set([...(usedWords[currentSetId] || []), ...words.map((word) => word.infinitive)])]
     .filter((word) => allWordIds.includes(word));
   saveConjugationUsedWords(usedWords);
+  recordConjugationHistory(result);
   return result;
 }
 
@@ -1840,7 +2019,6 @@ function renderConjugationParagraph() {
   activeInput?.focus({ preventScroll: true });
   conjugationGameFeedback.textContent = '';
   conjugationGameFeedback.className = 'status';
-  if (conjugationNewParagraph) conjugationNewParagraph.classList.add('hidden');
   conjugationGame.classList.remove('context-game-retry-active');
 }
 
@@ -1851,8 +2029,22 @@ function updateConjugationSubmitState() {
   conjugationGameSubmit.title = allFilled ? 'Validate answers' : 'Fill every blank first';
 }
 
-async function startConjugationGame() {
+function saveConjugationState() {
+  if (!conjugationExercise) return;
+  conjugationGameSentence.querySelectorAll('[data-blank-index]').forEach((input) => {
+    conjugationAnswers[input.dataset.blankIndex] = input.value;
+  });
+  saveGameState('conjugation', {
+    exercise: conjugationExercise,
+    answers: conjugationAnswers,
+    blankIndex: conjugationBlankIndex,
+    completed: conjugationCompleted,
+  });
+}
+
+async function startConjugationGame(forceNew = false) {
   if (!currentCards.length) return;
+  activeGame = 'conjugation';
   studyPanel.classList.add('context-writing-active');
   studyPanel.classList.remove('keyboard-visible');
   if (setReviewList) setReviewList.classList.add('hidden');
@@ -1873,22 +2065,73 @@ async function startConjugationGame() {
   if (conjugationGame) conjugationGame.classList.remove('hidden');
   if (conjugationGameEnglish) conjugationGameEnglish.classList.add('hidden');
   if (conjugationEnglishToggle) conjugationEnglishToggle.textContent = 'English';
+  // Clear the old paragraph first so its typed answers are not carried into the next one.
+  conjugationGameSentence.innerHTML = '';
+  conjugationAnswers = {};
+  // Pick up where you left off (no new AI request) unless the paragraph was finished or you asked for a new one.
+  const saved = forceNew ? null : readGameState('conjugation');
+  if (saved?.exercise && !saved.completed) {
+    conjugationExercise = saved.exercise;
+    conjugationAnswers = saved.answers || {};
+    conjugationBlankIndex = saved.blankIndex || 0;
+    conjugationCompleted = false;
+    renderConjugationParagraph();
+    return;
+  }
+
   conjugationGameFeedback.textContent = 'Creating your paragraph...';
   conjugationGameFeedback.className = 'status';
   try {
     conjugationExercise = await requestConjugationExercise();
     conjugationBlankIndex = 0;
     conjugationAnswers = {};
-    if (conjugationNewParagraph) conjugationNewParagraph.classList.add('hidden');
+    conjugationCompleted = false;
     renderConjugationParagraph();
+    saveConjugationState();
   } catch (error) {
     conjugationGameFeedback.textContent = `Could not create the paragraph: ${error.message}`;
     conjugationGameFeedback.className = 'status error';
   }
 }
 
-function startSmashGame() {
+function newSmashState() {
+  // Ten different words, preferring ones that were not in the previous game.
+  const previous = readGameState('smash');
+  const lastKeys = new Set(previous?.queue || []);
+  const keys = [...new Set(currentCards.map(cardKey))];
+  const queue = [
+    ...shuffledCopy(keys.filter((key) => !lastKeys.has(key))),
+    ...shuffledCopy(keys.filter((key) => lastKeys.has(key))),
+  ].slice(0, 10);
+  return { queue, roundIndex: 0, wrong: 0, activeSeconds: 0, language: smashPromptLanguage, finished: false };
+}
+
+function loadSmashState() {
+  const saved = readGameState('smash');
+  if (!saved || saved.finished || !Array.isArray(saved.queue)) return null;
+  const validKeys = new Set(currentCards.map(cardKey));
+  const queue = saved.queue.filter((key) => validKeys.has(key));
+  if (!queue.length || (saved.roundIndex || 0) >= queue.length) return null;
+  return { ...saved, queue };
+}
+
+function saveSmashState() {
+  smashState.roundIndex = smashRoundIndex;
+  smashState.wrong = smashWrongCount;
+  smashState.activeSeconds = smashActiveSeconds;
+  smashState.language = smashPromptLanguage;
+  saveGameState('smash', smashState);
+}
+
+function startSmashGame(forceNew = false) {
   if (!currentCards.length) return;
+
+  smashState = (!forceNew && loadSmashState()) || newSmashState();
+  smashRoundIndex = smashState.roundIndex;
+  smashWrongCount = smashState.wrong;
+  smashActiveSeconds = smashState.activeSeconds;
+  if (smashState.language) smashPromptLanguage = smashState.language;
+  activeGame = 'smash';
 
   app.classList.add('hidden');
   studyPanel.classList.remove('hidden');
@@ -1897,7 +2140,6 @@ function startSmashGame() {
   if (tabBar) tabBar.classList.add('hidden');
   if (studyGameOptions) studyGameOptions.classList.add('hidden');
   if (navBackButton) navBackButton.classList.remove('hidden');
-  app.classList.add('hidden');
   if (setReviewList) setReviewList.classList.add('hidden');
   if (beginStudyButton) beginStudyButton.classList.add('hidden');
   if (contextGameStartButton) contextGameStartButton.classList.add('hidden');
@@ -1909,7 +2151,6 @@ function startSmashGame() {
     smashLanguageToggle.classList.remove('hidden');
     smashLanguageToggle.textContent = smashPromptLanguage === 'en' ? 'Prompt: English' : 'Prompt: Ukrainian';
   }
-  if (smashLanguageToggle) smashLanguageToggle.classList.remove('hidden');
   if (studyTitle) studyTitle.classList.add('hidden');
   if (flashcard) flashcard.classList.add('hidden');
   if (studyActions) studyActions.classList.add('hidden');
@@ -1920,31 +2161,34 @@ function startSmashGame() {
   if (smashGame) smashGame.classList.remove('hidden');
   if (smashResults) smashResults.classList.add('hidden');
 
-  smashRoundIndex = 0;
-  smashScoreValue = 0;
-  smashWrongCount = 0;
-  smashGameStartedAt = performance.now();
+  saveSmashState();
   renderSmashRound();
 }
 
 function renderSmashRound() {
-  if (smashRoundIndex >= 10) {
+  if (smashRoundIndex >= smashState.queue.length) {
     finishSmashGame();
     return;
   }
 
-  const target = shuffledCopy(currentCards)[0];
+  const target = currentCards.find((card) => cardKey(card) === smashState.queue[smashRoundIndex]);
+  if (!target) {
+    smashRoundIndex += 1;
+    renderSmashRound();
+    return;
+  }
+
   const targetType = getSmashWordType(target);
-  const sameType = currentCards.filter((card) => card.id !== target.id && getSmashWordType(card) === targetType);
-  const otherWords = currentCards.filter((card) => card.id !== target.id && !sameType.includes(card));
+  const sameType = currentCards.filter((card) => card !== target && getSmashWordType(card) === targetType);
+  const otherWords = currentCards.filter((card) => card !== target && !sameType.includes(card));
   const distractors = shuffledCopy([...sameType, ...otherWords]).slice(0, 8);
   const choices = shuffledCopy([target, ...distractors]);
   smashCurrentTarget = target;
   smashPrompt.textContent = smashPromptLanguage === 'en' ? target.back : target.front;
-  smashRound.textContent = `Round ${smashRoundIndex + 1} of 10`;
+  smashRound.textContent = `Round ${smashRoundIndex + 1} of ${smashState.queue.length}`;
   smashFeedback.textContent = '';
   smashFeedback.className = 'status';
-  smashGrid.innerHTML = choices.map((card) => `<button class="smash-choice" type="button" data-card-id="${card.id}">${formatSmashLabel(smashPromptLanguage === 'en' ? card.front : card.back)}</button>`).join('');
+  smashGrid.innerHTML = choices.map((card) => `<button class="smash-choice" type="button" data-card-id="${escapeHtml(cardKey(card))}">${formatSmashLabel(smashPromptLanguage === 'en' ? card.front : card.back)}</button>`).join('');
   smashRoundStartedAt = performance.now();
   window.clearInterval(smashTimerId);
   smashTimerId = window.setInterval(() => {
@@ -1956,7 +2200,7 @@ function handleSmashChoice(event) {
   const choice = event.target.closest('.smash-choice');
   if (!choice || choice.disabled) return;
   choice.blur();
-  const isCorrect = choice.dataset.cardId === smashCurrentTarget.id;
+  const isCorrect = choice.dataset.cardId === cardKey(smashCurrentTarget);
   const elapsed = (performance.now() - smashRoundStartedAt) / 1000;
   choice.disabled = true;
 
@@ -1965,12 +2209,15 @@ function handleSmashChoice(event) {
     smashFeedback.textContent = 'Correct!';
     smashFeedback.className = 'status success';
     [...smashGrid.children].forEach((button) => { button.disabled = true; });
+    smashActiveSeconds += elapsed;
+    smashRoundIndex += 1;
+    saveSmashState();
     window.setTimeout(() => {
-      smashRoundIndex += 1;
-      renderSmashRound();
+      if (activeGame === 'smash') renderSmashRound();
     }, 450);
   } else {
     smashWrongCount += 1;
+    saveSmashState();
     choice.classList.add('wrong');
     smashFeedback.textContent = 'WRONG';
     smashFeedback.className = 'status error';
@@ -1982,14 +2229,33 @@ function handleSmashChoice(event) {
   }
 }
 
+function recordSmashScore(score, wrong) {
+  const all = readSmashScores();
+  const entry = { score, wrong, date: Date.now() };
+  const list = [...(all[currentSetId] || []), entry].sort((a, b) => a.score - b.score);
+  all[currentSetId] = list.slice(0, 10);
+  localStorage.setItem(getScopedKey(SMASH_SCORES_KEY), JSON.stringify(all));
+  if (getCloudConfig()) syncUserDataToCloud();
+  return { entries: all[currentSetId], current: entry };
+}
+
+function renderSmashLeaderboard(entries, current) {
+  if (!smashLeaderboard) return;
+  smashLeaderboard.innerHTML = entries.map((entry) => {
+    const date = new Date(entry.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return `<li class="${entry === current ? 'current' : ''}">${entry.score.toFixed(1)}s · ${entry.wrong} wrong · ${date}</li>`;
+  }).join('') || '<li>No scores yet.</li>';
+}
+
 function finishSmashGame() {
   window.clearInterval(smashTimerId);
   smashGrid.innerHTML = '';
   smashGame.classList.add('hidden');
   smashResults.classList.remove('hidden');
-  const totalSeconds = (performance.now() - smashGameStartedAt) / 1000;
   const penaltySeconds = smashWrongCount * 2;
-  smashScoreValue = Number((totalSeconds + penaltySeconds).toFixed(1));
+  smashScoreValue = Number((smashActiveSeconds + penaltySeconds).toFixed(1));
+  smashState.finished = true;
+  saveSmashState();
   const highScoreKey = getScopedKey(SMASH_HIGH_SCORE_KEY);
   const previousHighScore = Number(localStorage.getItem(highScoreKey));
   const hasValidHighScore = Number.isFinite(previousHighScore) && previousHighScore > 0;
@@ -1998,6 +2264,8 @@ function finishSmashGame() {
   smashScore.textContent = `Time: ${smashScoreValue.toFixed(1)} seconds (${smashWrongCount} wrong-click ${smashWrongCount === 1 ? 'penalty' : 'penalties'})`;
   const bestTime = isNewBest ? smashScoreValue : previousHighScore;
   smashHighScore.textContent = `Best time: ${bestTime.toFixed(1)} seconds${isNewBest ? ' — new best!' : ''}`;
+  const { entries, current } = recordSmashScore(smashScoreValue, smashWrongCount);
+  renderSmashLeaderboard(entries, current);
   if (studySettingsButton) studySettingsButton.classList.remove('hidden');
   if (smashLanguageToggle) smashLanguageToggle.classList.remove('hidden');
 }
@@ -2033,12 +2301,14 @@ async function validateConjugationAnswer() {
     conjugationGameFeedback.textContent = 'Congratulations! You finished this paragraph!';
     conjugationGameFeedback.className = 'status success';
     conjugationGameSubmit.disabled = true;
-    if (conjugationNewParagraph) conjugationNewParagraph.classList.remove('hidden');
+    conjugationCompleted = true;
+    saveConjugationState();
     return;
   }
 
   conjugationGameFeedback.textContent = `${correctCount} of ${inputs.length} correct. Corrections: ${wrongAnswers.join(' | ')}`;
   conjugationGameFeedback.className = 'status error';
+  saveConjugationState();
 }
 
 function updateContextKeyboardLayout() {
@@ -2068,7 +2338,110 @@ function advanceContextGame() {
   contextGameAnswer.focus({ preventScroll: true });
 }
 
+function newFlashState() {
+  return { queue: currentCards.map(cardKey), position: 0, ratings: {}, round: 1, complete: false };
+}
+
+function loadFlashState() {
+  const saved = readGameState('flashcards');
+  const validKeys = new Set(currentCards.map(cardKey));
+  const queue = Array.isArray(saved?.queue) ? saved.queue.filter((key) => validKeys.has(key)) : [];
+  if (!queue.length) return newFlashState();
+  return {
+    queue,
+    position: Math.min(Math.max(saved.position || 0, 0), queue.length - 1),
+    ratings: saved.ratings && typeof saved.ratings === 'object' ? saved.ratings : {},
+    round: saved.round || 1,
+    complete: Boolean(saved.complete),
+  };
+}
+
+function saveFlashState() {
+  saveGameState('flashcards', flashState);
+}
+
+function getFlashCard() {
+  if (!flashState) return null;
+  const key = flashState.queue[flashState.position];
+  return currentCards.find((card) => cardKey(card) === key) || null;
+}
+
+function getStudiedCard() {
+  return (activeGame === 'flashcards' && getFlashCard()) || currentCards[currentIndex];
+}
+
+function setFlashcardControlsHidden(hidden) {
+  [document.getElementById('speak-btn'), document.getElementById('flip-btn'), document.getElementById('nav-row')]
+    .forEach((element) => element && element.classList.toggle('hidden', hidden));
+  if (hidden && rateRow) rateRow.classList.add('hidden');
+}
+
+function renderFlashcardResults() {
+  const { queue, ratings } = flashState;
+  const review = queue.filter((key) => ratings[key] === 'review');
+  const know = queue.filter((key) => ratings[key] === 'know').length;
+  const unrated = queue.length - know - review.length;
+  const cardsByKey = new Map(currentCards.map((card) => [cardKey(card), card]));
+
+  flashcardResultsTitle.textContent = review.length ? 'Round complete' : 'All done! 🎉';
+  flashcardResultsSummary.textContent = `You went through ${queue.length} ${queue.length === 1 ? 'card' : 'cards'}. `
+    + `Got it: ${know}. Still learning: ${review.length}.${unrated ? ` Not rated: ${unrated}.` : ''}`;
+  flashcardResultsList.innerHTML = review
+    .map((key) => cardsByKey.get(key))
+    .filter(Boolean)
+    .map((card) => `<span><strong>${escapeHtml(card.front)}</strong> – ${escapeHtml(card.back)}</span>`)
+    .join('');
+  if (flashcardReviewButton) {
+    flashcardReviewButton.classList.toggle('hidden', review.length === 0);
+    flashcardReviewButton.textContent = `Review ${review.length} ${review.length === 1 ? 'word' : 'words'} again`;
+  }
+  flashcardResults.classList.remove('hidden');
+}
+
+function renderFlashcardState() {
+  const finished = flashState.complete;
+  flashcard.classList.toggle('hidden', finished);
+  setFlashcardControlsHidden(finished);
+  if (finished) {
+    renderFlashcardResults();
+    return;
+  }
+  flashcardResults.classList.add('hidden');
+
+  const card = getFlashCard();
+  if (!card) {
+    frontText.textContent = 'No cards left';
+    backText.textContent = 'Delete or add a card to continue';
+    phraseText.textContent = '';
+    phraseTranslation.textContent = '';
+    noteText.textContent = '';
+    flashcardProgress.textContent = '';
+    flashcardProgressBar.style.width = '0%';
+    backSide.classList.add('hidden');
+    flipped = false;
+    return;
+  }
+
+  currentIndex = currentCards.indexOf(card);
+  const total = flashState.queue.length;
+  flashcardProgress.textContent = `Card ${flashState.position + 1} of ${total}${flashState.round > 1 ? ` · review round ${flashState.round}` : ''}`;
+  flashcardProgressBar.style.width = `${(flashState.position / total) * 100}%`;
+  frontText.textContent = card.front || 'No term';
+  backText.textContent = card.back || 'No translation';
+  phraseText.textContent = card.phrase ? `Example: ${card.phrase}` : 'No phrase saved';
+  phraseTranslation.textContent = card.phrase_translation || '';
+  noteText.textContent = card.note ? `Note: ${card.note}` : '';
+  backSide.classList.add('hidden');
+  if (rateRow) rateRow.classList.add('hidden');
+  flipped = false;
+}
+
 function renderCurrentCard() {
+  if (activeGame === 'flashcards' && flashState) {
+    renderFlashcardState();
+    return;
+  }
+
   const card = currentCards[currentIndex];
   if (!card) {
     frontText.textContent = 'No cards left';
@@ -2092,21 +2465,61 @@ function renderCurrentCard() {
 }
 
 function flipCard() {
-  const card = currentCards[currentIndex];
-  if (!card) return;
+  if (!getStudiedCard()) return;
   flipped = !flipped;
   backSide.classList.toggle('hidden', !flipped);
+  if (activeGame === 'flashcards' && rateRow) rateRow.classList.toggle('hidden', !flipped);
 }
 
 function goNext() {
+  if (activeGame === 'flashcards' && flashState) {
+    if (!flashState.queue.length) return;
+    if (flashState.position >= flashState.queue.length - 1) flashState.complete = true;
+    else flashState.position += 1;
+    saveFlashState();
+    renderCurrentCard();
+    return;
+  }
+
   if (!currentCards.length) return;
   currentIndex = (currentIndex + 1) % currentCards.length;
   renderCurrentCard();
 }
 
 function goPrevious() {
+  if (activeGame === 'flashcards' && flashState) {
+    if (flashState.position === 0) return;
+    flashState.position -= 1;
+    saveFlashState();
+    renderCurrentCard();
+    return;
+  }
+
   if (!currentCards.length) return;
   currentIndex = (currentIndex - 1 + currentCards.length) % currentCards.length;
+  renderCurrentCard();
+}
+
+function rateFlashcard(rating) {
+  const card = getFlashCard();
+  if (!card) return;
+  flashState.ratings[cardKey(card)] = rating;
+  goNext();
+}
+
+function startFlashcardReviewRound() {
+  const review = flashState.queue.filter((key) => flashState.ratings[key] === 'review');
+  if (!review.length) return;
+  const ratings = { ...flashState.ratings };
+  review.forEach((key) => { delete ratings[key]; });
+  flashState = { queue: shuffledCopy(review), position: 0, ratings, round: flashState.round + 1, complete: false };
+  saveFlashState();
+  renderCurrentCard();
+}
+
+function restartFlashcards() {
+  flashState = newFlashState();
+  saveFlashState();
   renderCurrentCard();
 }
 
@@ -2201,6 +2614,7 @@ let audioReadyTexts = new Set();
 let audioTotalTexts = new Set();
 let audioQueuedCount = 0;
 let audioServiceProblem = false;
+let audioPausedSeconds = 0;
 
 function audioText(text) {
   return String(text || '').trim().slice(0, 200);
@@ -2224,7 +2638,10 @@ function updateAudioStatus() {
   let message = '';
   if (!total) message = '';
   else if (ready >= total) message = `Pronunciation audio: all ${total} ${total === 1 ? 'word is' : 'words are'} ready.`;
-  else if (audioServiceProblem) message = `Pronunciation audio: ${ready} of ${total} ready. The audio service could not be reached, so it will try again next time you open the app.`;
+  else if (audioPausedSeconds > 0) {
+    const hours = Math.max(1, Math.round(audioPausedSeconds / 3600));
+    message = `Pronunciation audio: ${ready} of ${total} ready. Google limits voice generation to a number of words per day and that limit was reached. The rest continue automatically the next time you open the app after it resets (in about ${hours} ${hours === 1 ? 'hour' : 'hours'}).`;
+  } else if (audioServiceProblem) message = `Pronunciation audio: ${ready} of ${total} ready. The audio service could not be reached, so it will try again next time you open the app.`;
   else if (audioQueuedCount > 0) message = `Preparing pronunciation audio on the server: ${ready} of ${total} ready. You can close the app.`;
   else message = `Pronunciation audio: ${ready} of ${total} ready.`;
   audioStatus.textContent = message;
@@ -2338,12 +2755,14 @@ function downloadAndCacheClip(text) {
 async function prepareWordAudio(texts) {
   const ready = [];
   let queued = 0;
+  let pausedSeconds = 0;
   for (let offset = 0; offset < texts.length; offset += AUDIO_PREPARE_BATCH) {
     const result = await callAudioFunction({ mode: 'prepare', words: texts.slice(offset, offset + AUDIO_PREPARE_BATCH) });
     ready.push(...(result.ready || []));
     queued += (result.queued || []).length;
+    if (result.paused) pausedSeconds = Math.max(pausedSeconds, result.retryAfterSeconds || 3600);
   }
-  return { ready, queued };
+  return { ready, queued, pausedSeconds };
 }
 
 async function syncWordAudio(recheckCount = 0) {
@@ -2370,12 +2789,14 @@ async function syncWordAudio(recheckCount = 0) {
       return;
     }
 
-    const { ready, queued } = await prepareWordAudio(toPrepare);
+    const { ready, queued, pausedSeconds } = await prepareWordAudio(toPrepare);
     ready.forEach((text) => audioReadyTexts.add(text));
     audioQueuedCount = queued;
     audioServiceProblem = false;
+    audioPausedSeconds = queued > 0 ? pausedSeconds : 0;
     // The server is still working on some words, so look again shortly (while the app stays open).
-    if (queued > 0 && recheckCount < AUDIO_MAX_RECHECKS) {
+    // When Google's daily limit has been reached, waiting a few minutes will not help.
+    if (queued > 0 && !audioPausedSeconds && recheckCount < AUDIO_MAX_RECHECKS) {
       audioRecheckTimer = window.setTimeout(() => syncWordAudio(recheckCount + 1), AUDIO_RECHECK_MS);
     }
   } catch (error) {
@@ -2486,9 +2907,9 @@ async function speakUkrainianWithCloudVoice(text) {
     cloudAudio.onended = () => URL.revokeObjectURL(clipUrl);
     await cloudAudio.play();
   } catch (error) {
-    failureMessage = error && error.name === 'NotAllowedError'
-      ? '🔊 Tap again to play'
-      : '🔊 Could not load, tap to retry';
+    if (error && error.name === 'NotAllowedError') failureMessage = '🔊 Tap again to play';
+    else if (/rate limit|too_many_requests/i.test(String(error && error.message))) failureMessage = '🔊 Daily voice limit reached';
+    else failureMessage = '🔊 Could not load, tap to retry';
   } finally {
     if (speakButton) {
       speakButton.disabled = false;
@@ -2499,7 +2920,7 @@ async function speakUkrainianWithCloudVoice(text) {
 }
 
 function handleSpeak() {
-  const card = currentCards[currentIndex];
+  const card = getStudiedCard();
   if (!card) return;
   if (flipped) {
     speakText(card.back, 'en-US');
@@ -2639,11 +3060,11 @@ if (contextGameStartButton) {
 }
 
 if (conjugationGameStartButton) {
-  conjugationGameStartButton.addEventListener('click', startConjugationGame);
+  conjugationGameStartButton.addEventListener('click', () => startConjugationGame(false));
 }
 
 if (smashGameStartButton) {
-  smashGameStartButton.addEventListener('click', startSmashGame);
+  smashGameStartButton.addEventListener('click', () => startSmashGame(false));
 }
 
 if (smashGrid) {
@@ -2659,7 +3080,7 @@ if (smashLanguageToggle) {
 }
 
 if (smashPlayAgain) {
-  smashPlayAgain.addEventListener('click', startSmashGame);
+  smashPlayAgain.addEventListener('click', () => startSmashGame(true));
 }
 
 if (conjugationGameSubmit) {
@@ -2667,7 +3088,7 @@ if (conjugationGameSubmit) {
 }
 
 if (conjugationNewParagraph) {
-  conjugationNewParagraph.addEventListener('click', startConjugationGame);
+  conjugationNewParagraph.addEventListener('click', () => startConjugationGame(true));
 }
 
 if (conjugationEnglishToggle && conjugationGameEnglish) {
@@ -2679,7 +3100,7 @@ if (conjugationEnglishToggle && conjugationGameEnglish) {
     const exercise = conjugationExercise;
     conjugationGameEnglish.textContent = 'Translating...';
     requestConjugationTranslation(exercise.paragraph)
-      .then((translation) => { exercise.translation = translation; })
+      .then((translation) => { exercise.translation = translation; saveConjugationState(); })
       .catch(() => {})
       .finally(() => {
         if (conjugationExercise === exercise) {
@@ -2690,7 +3111,10 @@ if (conjugationEnglishToggle && conjugationGameEnglish) {
 }
 
 if (conjugationGameSentence) {
-    conjugationGameSentence.addEventListener('input', updateConjugationSubmitState);
+    conjugationGameSentence.addEventListener('input', () => {
+    updateConjugationSubmitState();
+    saveConjugationState();
+  });
   conjugationGameSentence.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -2705,9 +3129,15 @@ function checkContextAnswer() {
 
     const isCorrect = normalizeAnswer(contextGameAnswer.value) === normalizeAnswer(card.front);
     contextProgress.attempts = (contextProgress.attempts || 0) + 1;
-    if (isCorrect) {
-      contextProgress.correct = (contextProgress.correct || 0) + 1;
-    } else {
+    // The score only counts the first time each word is answered. Words missed then come back for
+    // practice, but a correct answer on the retry does not add to the score.
+    const wordKey = card.id || card.front;
+    contextProgress.firstTry = contextProgress.firstTry || {};
+    if (contextProgress.firstTry[wordKey] === undefined) {
+      contextProgress.firstTry[wordKey] = isCorrect;
+      contextProgress.correct = Object.values(contextProgress.firstTry).filter(Boolean).length;
+    }
+    if (!isCorrect) {
       const mistakeKey = card.id || card.front;
       const existingMistake = contextProgress.mistakes[mistakeKey] || { front: card.front, back: card.back, count: 0 };
       existingMistake.count += 1;
@@ -2782,27 +3212,48 @@ if (studySetHeaderButton) {
 
 if (studySettingsButton && studySettingsMenu) {
   studySettingsButton.addEventListener('click', () => {
+    if (restartGameButton) restartGameButton.classList.toggle('hidden', !activeGame);
     studySettingsMenu.classList.toggle('hidden');
+  });
+}
+
+if (restartGameButton) {
+  restartGameButton.addEventListener('click', restartActiveGame);
+}
+
+if (gameRestartRow) {
+  gameRestartRow.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-restart]');
+    if (!button || !window.confirm(`Start ${GAME_NAMES[button.dataset.restart]} over?`)) return;
+    resetGameProgress(button.dataset.restart);
+    renderGameOptions();
   });
 }
 
 if (shuffleCardsButton) {
   shuffleCardsButton.addEventListener('click', () => {
+    if (studySettingsMenu) studySettingsMenu.classList.add('hidden');
+    if (activeGame === 'flashcards' && flashState) {
+      flashState.queue = shuffledCopy(flashState.queue);
+      flashState.position = 0;
+      flashState.complete = false;
+      saveFlashState();
+      renderCurrentCard();
+      return;
+    }
+
     for (let index = currentCards.length - 1; index > 0; index -= 1) {
       const randomIndex = Math.floor(Math.random() * (index + 1));
       [currentCards[index], currentCards[randomIndex]] = [currentCards[randomIndex], currentCards[index]];
     }
     currentIndex = 0;
     flipped = false;
-    if (studySettingsMenu) studySettingsMenu.classList.add('hidden');
     if (contextGame && !contextGame.classList.contains('hidden')) {
       contextQueue = shuffledCopy(contextQueue);
       contextProgress.queue = contextQueue;
       contextProgress.position = 0;
       saveContextProgress();
       renderContextGameCard();
-    } else {
-      renderCurrentCard();
     }
   });
 }
@@ -2979,6 +3430,10 @@ setActiveTab('words');
 document.getElementById('flip-btn').addEventListener('click', flipCard);
 document.getElementById('next-btn').addEventListener('click', goNext);
 document.getElementById('prev-btn').addEventListener('click', goPrevious);
+if (knowButton) knowButton.addEventListener('click', () => rateFlashcard('know'));
+if (learningButton) learningButton.addEventListener('click', () => rateFlashcard('review'));
+if (flashcardReviewButton) flashcardReviewButton.addEventListener('click', startFlashcardReviewRound);
+if (flashcardRestartButton) flashcardRestartButton.addEventListener('click', restartFlashcards);
 document.getElementById('speak-btn').addEventListener('click', handleSpeak);
 flashcard.addEventListener('click', flipCard);
 

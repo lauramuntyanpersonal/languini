@@ -109,6 +109,9 @@ Data lives in two places.
 | `ukrainian-flashcards-context-progress-v1` | Progress in the word writing game. |
 | `ukrainian-flashcards-conjugation-used-v1` | Which words the AI paragraph game has already used. |
 | `ukrainian-flashcards-smash-high-score-v1` | Best time in the matching game. |
+| `ukrainian-flashcards-smash-scores-v1` | Matching game leaderboard, per set. |
+| `ukrainian-flashcards-game-state-v1` | Where each game was left, per set (flashcards, matching game, Conjugation Station). |
+| `ukrainian-flashcards-conjugation-history-v1` | Paragraphs made by Conjugation Station, per set. |
 | `ukrainian-flashcards-word-sort-v1` | Word list sort preference. |
 | `ukrainian-flashcards-version` | Last seen `version.txt` value. |
 
@@ -123,7 +126,7 @@ Because storage is tied to the web address, changing the site address (for examp
 | Column | Type | Meaning |
 | --- | --- | --- |
 | `username` | text, primary key | The account name. |
-| `data` | jsonb | `{ words, sets, contextProgress, conjugationUsedWords }` |
+| `data` | jsonb | `{ words, sets, contextProgress, conjugationUsedWords, smashScores }` |
 | `updated_at` | timestamptz | Set automatically by a trigger on every update. |
 
 The table is created by `supabase-schema.sql`.
@@ -165,12 +168,12 @@ Duplicates are merged when you upload more words later.
 
 ## The games
 
-Open a set and pick a mode.
+Open a set and pick a mode. Every game remembers where you stopped, per set, on the device you are using, so going back to the menu and returning picks up where you left off. The game button shows "Continue · …" and a **Start over** button appears under the list. Inside a game, **Settings** then **Start over** restarts it too.
 
-- **Study:** flashcards. Tap to flip, move to the next card, and tap the speaker to hear the word. The Ukrainian side is spoken by a Gemini AI voice (see [Pronunciation audio](#pronunciation-audio)); the English side uses the device's own voice.
-- **Word writing:** you see the English meaning and an example sentence, and type the Ukrainian word. Wrong words are re-queued so you see them again. Progress is saved so you can resume later, and a results screen lists your mistakes.
-- **AI paragraph (fill in the blanks):** the app sends up to 10 words from the set to the Edge Function, which asks Gemini to write a short Ukrainian paragraph with a blank for each word. You type the correct inflected or conjugated form in each blank. Answers are checked in the browser against the answer and alternatives Gemini returned. The English translation is requested (using `translate`) only the first time you tap the English button. Words already used are skipped until the whole set has been covered.
-- **Matching (smash) game:** 10 rounds. You get a word in English or Ukrainian (toggle in settings) and tap the matching word in a grid of choices. The score is your total time plus 2 seconds for every wrong tap. The best time is stored per user.
+- **Study:** flashcards. Tap to flip, tap the speaker to hear the word, and use **Previous** and **Next** to move. A line and bar at the top show "Card 12 of 50". After flipping a card, tap **Got it** or **Still learning** to rate it. At the end you see how many you knew, a list of the words you marked "still learning", and a **Review N words again** button that starts a new round with only those words (and repeats until you know them all). The Ukrainian side is spoken by a Gemini AI voice (see [Pronunciation audio](#pronunciation-audio)); the English side uses the device's own voice.
+- **Word writing:** you see the English meaning and an example sentence, and type the Ukrainian word. Wrong words are re-queued so you see them again. The score only counts the first time you answer each word, so it can never be higher than the number of words, and the results list the words you missed in that first round.
+- **AI paragraph (fill in the blanks):** the app sends up to 10 words from the set to the Edge Function, which asks Gemini to write a short Ukrainian paragraph with a blank for each word. You type the correct inflected or conjugated form in each blank. Answers are checked in the browser against the answer and alternatives Gemini returned. The English translation is requested (using `translate`) only the first time you tap the English button. Words already used are skipped until the whole set has been covered. The paragraph and your typed answers are saved, so coming back shows the same paragraph without a new AI request; **New paragraph** (always visible) makes a new one. Each paragraph is also saved as history for other games.
+- **Matching (smash) game:** 10 rounds, each with a different word (no repeats within a game, and it prefers words that were not in your previous game). You get a word in English or Ukrainian (toggle in settings) and tap the matching word in a grid of choices. The score is your total time plus 2 seconds for every wrong tap. Each finished game goes on a **leaderboard** for that set (your 10 best times), shown on the results screen and synced between your devices.
 
 ## Sync and accounts
 
@@ -215,7 +218,7 @@ If the function returns `GEMINI_API_KEY is not configured`, the secret is missin
 
 The speaker button (**Hear it**) on a flashcard works like this:
 
-- **Ukrainian side:** a Gemini text-to-speech voice (`gemini-3.8-flash-tts`, voice `Sulafat`, a clear and unhurried style). **English side:** the device's built-in voice, which sounds fine for English.
+- **Ukrainian side:** a Gemini text-to-speech voice (`gemini-3.8-flash-tts`, voice `Sulafat`, a clear and unhurried style, told to speak Ukrainian and not Russian since the model guesses the language from the text). **English side:** the device's built-in voice, which sounds fine for English.
 - **Generated on the server, in the background:** when the app opens, and whenever words change (upload, Add word, editing a word's Ukrainian text, syncing from the cloud), it sends the words that have no clip yet to the Edge Function (`prepare` mode). The function replies straight away and carries on generating the clips on the server, six at a time, so it keeps going **even if you close the app or your phone sleeps**. Opening a set asks for that set's words first.
 - **Shared by every device:** each clip is stored once in a public Supabase Storage bucket called `pronunciations` (named by a hash of the word text). A second device or a re-install downloads the same clip and never pays for it again.
 - **Saved on the device:** the first time a word is needed (or when you open its set), the app downloads the clip, which is a small file from Supabase's storage, and keeps a copy in the browser's IndexedDB (`languini-audio`). After that, playing it is instant and works offline. Clearing the site's data removes the copies; they are downloaded again for free.

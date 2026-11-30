@@ -1227,15 +1227,17 @@ function renderSetList() {
   setList.innerHTML = orderedSets
     .map((set) => `
       <div class="set-item" data-set-id="${set.id}">
-        <button type="button" class="set-delete-action" data-set-id="${set.id}" aria-label="Delete set ${set.name}">Delete</button>
+        <div class="set-row-actions">
+          <button type="button" class="set-edit-action" data-set-id="${set.id}" aria-label="Edit set ${escapeHtml(set.name)}">Edit</button>
+          <button type="button" class="set-delete-action" data-set-id="${set.id}" aria-label="Delete set ${escapeHtml(set.name)}">Delete</button>
+        </div>
         <div class="set-item-main" data-set-id="${set.id}">
           <button type="button" class="set-item-button" data-set-id="${set.id}">
             <div class="set-item-copy">
-              <strong>${set.name}</strong>
+              <strong>${escapeHtml(set.name)}</strong>
               <small>${(set.cards || []).length} cards</small>
             </div>
           </button>
-          <button type="button" class="set-rename-action" data-set-id="${set.id}">Rename</button>
         </div>
       </div>
     `)
@@ -1252,14 +1254,10 @@ function renderSetList() {
     });
   });
 
-  setList.querySelectorAll('.set-rename-action').forEach((button) => {
+  setList.querySelectorAll('.set-edit-action').forEach((button) => {
     button.addEventListener('click', (event) => {
       event.stopPropagation();
-      const setId = button.dataset.setId;
-      const set = readSets().find((entry) => entry.id === setId);
-      const nextName = window.prompt('Rename this set', set?.name || '');
-      if (nextName === null) return;
-      renameSetById(setId, nextName);
+      openSetEditor(button.dataset.setId);
     });
   });
 
@@ -1274,7 +1272,7 @@ function renderSetList() {
     let startX = 0;
     let currentX = 0;
     let isDragging = false;
-    const maxOffset = 96;
+    const maxOffset = 192;
 
     const applyOffset = (offset) => {
       const clamped = Math.max(-maxOffset, Math.min(0, offset));
@@ -1288,6 +1286,7 @@ function renderSetList() {
     };
 
     row.addEventListener('pointerdown', (event) => {
+      if (event.target.closest('.set-row-actions')) return;
       startX = event.clientX;
       currentX = event.clientX;
       isDragging = true;
@@ -1344,11 +1343,26 @@ function renderSetList() {
   });
 }
 
+let editingSetId = null;
+
+// Which sets each word is in, built once so a long word bank stays fast.
+function buildMembershipMap() {
+  const membership = new Map();
+  readSets().forEach((set) => {
+    (Array.isArray(set.cards) ? set.cards : []).forEach((card) => {
+      const key = getWordKey(card);
+      if (!membership.has(key)) membership.set(key, []);
+      membership.get(key).push(set);
+    });
+  });
+  return membership;
+}
+
 function renderSetBuilderList() {
   const words = readWordBank();
   if (!setBuilderList) return;
 
-  if (chunkSetCheckbox && chunkSetCheckbox.checked) {
+  if (chunkSetCheckbox && chunkSetCheckbox.checked && !editingSetId) {
     setBuilderList.innerHTML = '<p class="empty-state">Chunking uses the unassigned words automatically. No word selection needed.</p>';
     return;
   }
@@ -1358,17 +1372,33 @@ function renderSetBuilderList() {
     return;
   }
 
-  setBuilderList.innerHTML = words
-    .map((word, index) => `
-      <label class="word-select-row ${selectedWordIndexes.has(index) ? 'selected' : ''}" data-word-index="${index}">
-        <input type="checkbox" data-word-index="${index}" ${selectedWordIndexes.has(index) ? 'checked' : ''} />
+  // Words that are in no set come first (so you can see what still needs a home), then words already in
+  // this set, then words in other sets. Newest first within each group.
+  const membership = buildMembershipMap();
+  const entries = words.map((word, index) => {
+    const sets = membership.get(getWordKey(word)) || [];
+    const inThisSet = Boolean(editingSetId) && sets.some((set) => set.id === editingSetId);
+    return { word, index, sets, inThisSet, group: sets.length === 0 ? 0 : (inThisSet ? 1 : 2) };
+  }).sort((a, b) => (a.group - b.group) || (b.index - a.index));
+  const noSetCount = entries.filter((entry) => entry.group === 0).length;
+
+  const label = (entry) => {
+    if (!entry.sets.length) return '<small class="word-set-status no-set">Not in any set</small>';
+    const names = entry.sets.map((set) => (set.id === editingSetId ? 'this set' : escapeHtml(set.name)));
+    return `<small class="word-set-status">In: ${names.join(', ')}</small>`;
+  };
+
+  setBuilderList.innerHTML = `<p class="set-builder-summary">${noSetCount} of ${words.length} ${words.length === 1 ? 'word is' : 'words are'} not in any set (shown first).</p>`
+    + entries.map((entry) => `
+      <label class="word-select-row ${selectedWordIndexes.has(entry.index) ? 'selected' : ''}" data-word-index="${entry.index}">
+        <input type="checkbox" data-word-index="${entry.index}" ${selectedWordIndexes.has(entry.index) ? 'checked' : ''} />
         <div>
-          <strong>${word.front || 'Untitled word'}</strong>
-          <small>${word.back || word.phrase || word.note || 'No definition yet'}</small>
+          <strong>${escapeHtml(entry.word.front || 'Untitled word')}</strong>
+          <small>${escapeHtml(entry.word.back || entry.word.phrase || entry.word.note || 'No definition yet')}</small>
+          ${label(entry)}
         </div>
       </label>
-    `)
-    .join('');
+    `).join('');
 }
 
 function applyWordSelection(index, shouldSelect) {
@@ -1493,7 +1523,76 @@ function createChunkedSetsFromWordBank() {
   showStatus(`Created ${builtSets.length} set${builtSets.length === 1 ? '' : 's'} from ${eligibleWords.length} unassigned words.`, 'success');
 }
 
+// The same panel is used to create a set and to edit one; this swaps its labels for the current mode.
+function applySetBuilderModeUi() {
+  const editing = Boolean(editingSetId);
+  const chunkLabel = chunkSetCheckbox ? chunkSetCheckbox.closest('.checkbox-row') : null;
+  if (chunkLabel) chunkLabel.classList.toggle('hidden', editing);
+  if (chunkSizeRow && editing) chunkSizeRow.classList.add('hidden');
+  if (createSetFromWordBankButton) createSetFromWordBankButton.textContent = editing ? 'Save changes' : 'Create set';
+  const helper = setBuilder ? setBuilder.querySelector('.helper-text') : null;
+  if (helper) {
+    helper.textContent = editing
+      ? 'Tick the words that belong to this set and untick the ones to remove. Words in no set are listed first; the line under each word shows which sets it is already in.'
+      : 'Leave the box unchecked to choose the words for one set. Tick it to split the selected or unassigned words into equal-sized chunks. Words in no set are listed first.';
+  }
+}
+
+function openSetEditor(setId) {
+  const set = readSets().find((entry) => entry.id === setId);
+  if (!set || !setBuilder) return;
+  editingSetId = setId;
+  if (chunkSetCheckbox) chunkSetCheckbox.checked = false;
+  const setKeys = new Set((set.cards || []).map(getWordKey));
+  selectedWordIndexes = new Set();
+  readWordBank().forEach((word, index) => {
+    if (setKeys.has(getWordKey(word))) selectedWordIndexes.add(index);
+  });
+  if (setNameInput) setNameInput.value = set.name || '';
+  setBuilder.classList.remove('hidden');
+  applySetBuilderModeUi();
+  updateSetBuilderMode();
+  renderSetBuilderList();
+  setBuilder.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+function saveSetEdits() {
+  const sets = readSets();
+  const set = sets.find((entry) => entry.id === editingSetId);
+  if (!set) return;
+
+  const bank = readWordBank();
+  const selectedKeys = new Set([...selectedWordIndexes].map((index) => bank[index]).filter(Boolean).map(getWordKey));
+  if (!selectedKeys.size) {
+    showStatus('A set needs at least one word. To remove the whole set, swipe it left and tap Delete.', 'error');
+    return;
+  }
+
+  // Keep the existing words in their order, drop the unticked ones, and add newly ticked ones at the end.
+  const kept = (set.cards || []).filter((card) => selectedKeys.has(getWordKey(card)));
+  const haveKeys = new Set(kept.map(getWordKey));
+  const added = bank.filter((word) => selectedKeys.has(getWordKey(word)) && !haveKeys.has(getWordKey(word))).map((word) => ({ ...word }));
+  const name = (setNameInput ? setNameInput.value.trim() : '').replace(/\s+/g, ' ');
+  set.name = name || set.name;
+  set.cards = [...kept, ...added];
+  set.description = `${set.cards.length} cards`;
+  saveSets(sets);
+  // Saved game progress was built for the old list of words; adding words starts it fresh.
+  if (added.length) clearSetProgress(set.id);
+
+  const message = `Saved ${set.name}: ${set.cards.length} words${added.length ? `, ${added.length} added` : ''}.`;
+  editingSetId = null;
+  selectedWordIndexes.clear();
+  if (setBuilder) setBuilder.classList.add('hidden');
+  resetSetBuilderState();
+  renderSetList();
+  renderWordList();
+  showStatus(message, 'success');
+}
+
 function resetSetBuilderState() {
+  editingSetId = null;
+  applySetBuilderModeUi();
   selectedWordIndexes.clear();
   if (setNameInput) setNameInput.value = '';
   if (chunkSetCheckbox) chunkSetCheckbox.checked = false;
@@ -1504,6 +1603,13 @@ function resetSetBuilderState() {
 
 function toggleSetBuilder() {
   if (!setBuilder) return;
+  const wasEditing = Boolean(editingSetId);
+  if (wasEditing) {
+    // Tapping Add set while editing closes the editor.
+    setBuilder.classList.add('hidden');
+    resetSetBuilderState();
+    return;
+  }
   const isHidden = setBuilder.classList.toggle('hidden');
   if (!isHidden && setNameInput) {
     setNameInput.focus();
@@ -1616,7 +1722,6 @@ function openSet(setId) {
   currentSetId = setId;
   currentIndex = 0;
   flipped = false;
-  setEditMode = false;
   currentCards = set.cards || [];
   prioritizeWordAudio(currentCards);
   app.classList.add('hidden');
@@ -1636,7 +1741,6 @@ function openSet(setId) {
 
 function showMainView() {
   activeGame = null;
-  setEditMode = false;
   hideListeningViews();
   window.clearInterval(smashTimerId);
   studyPanel.classList.add('hidden');
@@ -1671,118 +1775,26 @@ function showMainView() {
   currentCards = [];
 }
 
-let setEditMode = false;
-let setEditSelection = new Set();
-let setEditSearch = '';
-
-function clearSetProgress() {
-  ['flashcards', 'smash', 'lmatch', 'listening', 'longtest'].forEach((game) => clearGameState(game));
-  const all = readContextProgress();
-  if (all[currentSetId]) {
-    delete all[currentSetId];
-    localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify(all));
+// Forget the saved game progress of a set (used when words are added to it).
+function clearSetProgress(setId) {
+  const all = readScopedObject(GAME_STATE_KEY);
+  delete all[setId];
+  localStorage.setItem(getScopedKey(GAME_STATE_KEY), JSON.stringify(all));
+  const context = readContextProgress();
+  if (context[setId]) {
+    delete context[setId];
+    localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify(context));
   }
-}
-
-function getCurrentSet() {
-  return readSets().find((set) => set.id === currentSetId) || null;
-}
-
-function removeWordFromSet(key) {
-  const sets = readSets();
-  const set = sets.find((entry) => entry.id === currentSetId);
-  if (!set) return;
-  set.cards = (Array.isArray(set.cards) ? set.cards : []).filter((card) => getWordKey(card) !== key);
-  saveSets(sets);
-  currentCards = set.cards;
-  renderSetList();
-}
-
-function addWordsToSet(keys) {
-  const sets = readSets();
-  const set = sets.find((entry) => entry.id === currentSetId);
-  if (!set || !keys.length) return 0;
-  const bank = readWordBank();
-  const have = new Set((set.cards || []).map(getWordKey));
-  let added = 0;
-  keys.forEach((key) => {
-    const word = bank.find((entry) => getWordKey(entry) === key);
-    if (word && !have.has(key)) {
-      set.cards = [...(set.cards || []), { ...word }];
-      have.add(key);
-      added += 1;
-    }
-  });
-  if (!added) return 0;
-  saveSets(sets);
-  currentCards = set.cards;
-  // The saved game progress was built for the old list of words, so it starts fresh.
-  clearSetProgress();
-  renderSetList();
-  return added;
-}
-
-function renderSetAddList() {
-  const list = document.getElementById('set-editor-addlist');
-  if (!list) return;
-  const inSet = new Set(currentCards.map(getWordKey));
-  const needle = setEditSearch.trim().toLocaleLowerCase();
-  const candidates = [...readWordBank()].reverse().filter((word) => {
-    if (inSet.has(getWordKey(word))) return false;
-    if (!needle) return true;
-    return `${word.front} ${word.back}`.toLocaleLowerCase().includes(needle);
-  });
-  const shown = candidates.slice(0, 100);
-  list.innerHTML = shown.length
-    ? shown.map((word) => {
-      const key = getWordKey(word);
-      return `<label class="set-editor-row"><input type="checkbox" data-add-key="${escapeHtml(key)}"${setEditSelection.has(key) ? ' checked' : ''} /><span><strong>${escapeHtml(word.front)}</strong> – ${escapeHtml(word.back)}</span></label>`;
-    }).join('') + (candidates.length > shown.length ? `<p class="helper-text compact">Showing 100 of ${candidates.length}. Search to find more.</p>` : '')
-    : `<p class="helper-text compact">${needle ? 'No matching words outside this set.' : 'Every word in your word bank is already in this set.'}</p>`;
-  updateSetAddButton();
-}
-
-// Only the button changes when you tick a word, so the list keeps its scroll position.
-function updateSetAddButton() {
-  const addButton = document.getElementById('set-editor-add-btn');
-  if (!addButton) return;
-  addButton.disabled = setEditSelection.size === 0;
-  addButton.textContent = setEditSelection.size ? `Add selected (${setEditSelection.size})` : 'Add selected';
-}
-
-function renderSetEditor() {
-  setReviewList.innerHTML = `
-    <div class="set-editor">
-      <div class="set-editor-header">
-        <strong>Edit set</strong>
-        <button id="set-edit-done" class="primary mini" type="button">Done</button>
-      </div>
-      <h4>In this set (${currentCards.length})</h4>
-      <div class="set-editor-members">
-        ${currentCards.map((card) => `<div class="set-editor-row"><span><strong>${escapeHtml(card.front || 'Untitled word')}</strong> – ${escapeHtml(card.back || card.phrase || card.note || 'No definition yet')}</span><button type="button" class="ghost mini danger" data-remove-key="${escapeHtml(getWordKey(card))}">Remove</button></div>`).join('') || '<p class="helper-text compact">This set has no words yet.</p>'}
-      </div>
-      <h4>Add words from your word bank</h4>
-      <input id="set-editor-search" type="text" placeholder="Search your words" value="${escapeHtml(setEditSearch)}" autocomplete="off" autocapitalize="none" autocorrect="off" />
-      <div id="set-editor-addlist" class="set-editor-addlist"></div>
-      <button id="set-editor-add-btn" class="primary" type="button" disabled>Add selected</button>
-    </div>`;
-  renderSetAddList();
 }
 
 function renderSetReviewList() {
   if (!setReviewList) return;
-  if (setEditMode) {
-    renderSetEditor();
-    return;
-  }
-
-  const editButton = '<button id="set-edit-button" class="ghost mini set-edit-button" type="button">Edit words</button>';
   if (!currentCards.length) {
-    setReviewList.innerHTML = `${editButton}<p class="empty-state">No cards in this set yet.</p>`;
+    setReviewList.innerHTML = '<p class="empty-state">No cards in this set yet. Swipe the set left in the Sets tab and tap Edit to add words.</p>';
     return;
   }
 
-  setReviewList.innerHTML = editButton + currentCards
+  setReviewList.innerHTML = currentCards
     .map((card, index) => `
       <div class="review-item">
         <strong>${index + 1}. ${escapeHtml(card.front || 'Untitled word')}</strong>
@@ -1791,13 +1803,6 @@ function renderSetReviewList() {
       </div>
     `)
     .join('');
-}
-
-function setSetEditMode(enabled) {
-  setEditMode = enabled;
-  setEditSelection = new Set();
-  setEditSearch = '';
-  renderSetReviewList();
 }
 
 function showSetReviewMode() {
@@ -1911,7 +1916,6 @@ function restartActiveGame() {
 
 function showStudyOptions() {
   activeGame = null;
-  setEditMode = false;
   hideListeningViews();
   if (listeningGameStartButton) listeningGameStartButton.classList.remove('hidden');
   if (testGameStartButton) testGameStartButton.classList.remove('hidden');
@@ -3868,40 +3872,6 @@ if (restartGameButton) {
   restartGameButton.addEventListener('click', restartActiveGame);
 }
 
-if (setReviewList) {
-  setReviewList.addEventListener('click', (event) => {
-    if (event.target.closest('#set-edit-button')) {
-      setSetEditMode(true);
-    } else if (event.target.closest('#set-edit-done')) {
-      setSetEditMode(false);
-    } else if (event.target.closest('[data-remove-key]')) {
-      removeWordFromSet(event.target.closest('[data-remove-key]').dataset.removeKey);
-      renderSetEditor();
-    } else if (event.target.closest('#set-editor-add-btn')) {
-      const added = addWordsToSet([...setEditSelection]);
-      setEditSelection = new Set();
-      renderSetEditor();
-      if (added) {
-        const note = document.createElement('p');
-        note.className = 'helper-text compact';
-        note.textContent = `${added} ${added === 1 ? 'word' : 'words'} added. Saved game progress for this set was reset.`;
-        setReviewList.querySelector('.set-editor-header')?.after(note);
-      }
-    }
-  });
-  setReviewList.addEventListener('change', (event) => {
-    const box = event.target.closest('[data-add-key]');
-    if (!box) return;
-    if (box.checked) setEditSelection.add(box.dataset.addKey);
-    else setEditSelection.delete(box.dataset.addKey);
-    updateSetAddButton();
-  });
-  setReviewList.addEventListener('input', (event) => {
-    if (event.target.id !== 'set-editor-search') return;
-    setEditSearch = event.target.value;
-    renderSetAddList();
-  });
-}
 
 
 if (shuffleCardsButton) {
@@ -4062,7 +4032,7 @@ if (addSetButton) {
 }
 
 if (createSetFromWordBankButton) {
-  createSetFromWordBankButton.addEventListener('click', createSetFromWordBank);
+  createSetFromWordBankButton.addEventListener('click', () => (editingSetId ? saveSetEdits() : createSetFromWordBank()));
 }
 
 if (closeSetBuilderButton) {

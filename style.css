@@ -1553,3 +1553,40 @@ button.mini {
   background: #e3ebff;
   font-weight: 700;
 }
+
+/* Listening game */
+.listening-answer,
+.listening-bank {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 52px;
+  padding: 10px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  background: #f8faff;
+}
+
+.listening-bank {
+  border-style: solid;
+  background: transparent;
+}
+
+.listening-word {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.listening-word.correct {
+  border-color: var(--success);
+  background: #e6f6ed;
+}
+
+.listening-word.wrong {
+  border-color: var(--danger);
+  background: #fdeceb;
+}

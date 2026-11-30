@@ -73,6 +73,19 @@ const smashScore = document.getElementById('smash-score');
 const smashHighScore = document.getElementById('smash-high-score');
 const smashPlayAgain = document.getElementById('smash-play-again');
 const smashLeaderboard = document.getElementById('smash-leaderboard');
+const listeningGameStartButton = document.getElementById('listening-game-start-btn');
+const listeningGame = document.getElementById('listening-game');
+const listeningResults = document.getElementById('listening-results');
+const listeningRoundLabel = document.getElementById('listening-round');
+const listeningPlay = document.getElementById('listening-play');
+const listeningAnswer = document.getElementById('listening-answer');
+const listeningBank = document.getElementById('listening-bank');
+const listeningFeedback = document.getElementById('listening-feedback');
+const listeningClear = document.getElementById('listening-clear');
+const listeningCheck = document.getElementById('listening-check');
+const listeningNext = document.getElementById('listening-next');
+const listeningScore = document.getElementById('listening-score');
+const listeningPlayAgain = document.getElementById('listening-play-again');
 const restartGameButton = document.getElementById('restart-game-button');
 const gameRestartRow = document.getElementById('game-restart-row');
 const flashcardProgress = document.getElementById('flashcard-progress');
@@ -156,10 +169,11 @@ let smashCurrentTarget = null;
 let smashRoundStartedAt = 0;
 let smashTimerId = null;
 let smashState = null;
+let listeningState = null;
+let listeningRound = null;
 let smashActiveSeconds = 0;
 let flashState = null;
 let activeGame = null;
-let conjugationCompleted = false;
 
 function readConjugationUsedWords() {
   try {
@@ -1592,6 +1606,7 @@ function openSet(setId) {
 
 function showMainView() {
   activeGame = null;
+  hideListeningViews();
   window.clearInterval(smashTimerId);
   studyPanel.classList.add('hidden');
   studyPanel.classList.remove('context-writing-active');
@@ -1643,6 +1658,7 @@ function renderSetReviewList() {
 }
 
 function showSetReviewMode() {
+  hideListeningViews();
   if (studyGameOptions) studyGameOptions.classList.add('hidden');
   if (studyTitle) studyTitle.classList.remove('hidden');
   if (setReviewList) {
@@ -1697,7 +1713,7 @@ function showContextResults(completed = false) {
   renderContextResults();
 }
 
-const GAME_NAMES = { flashcards: 'Flashcards', context: 'Context word', conjugation: 'Conjugation', smash: 'Smash the Match' };
+const GAME_NAMES = { flashcards: 'Flashcards', context: 'Context word', smash: 'Smash the Match', listening: 'Listening' };
 
 // Shows "Continue" progress on each game button and a Start over button for games with saved progress.
 function renderGameOptions() {
@@ -1725,10 +1741,10 @@ function renderGameOptions() {
     }
   }
 
-  const conjugation = readGameState('conjugation');
-  if (conjugation?.exercise && !conjugation.completed) {
-    restartable.push('conjugation');
-    progress.conjugation = 'Continue · paragraph in progress';
+  const listening = readGameState('listening');
+  if (listening && Array.isArray(listening.sentences) && !listening.finished && listening.roundIndex > 0) {
+    restartable.push('listening');
+    progress.listening = `Continue · sentence ${listening.roundIndex + 1} of ${listening.sentences.length}`;
   }
 
   document.querySelectorAll('[data-progress]').forEach((element) => {
@@ -1771,13 +1787,15 @@ function restartActiveGame() {
     renderContextGameCard();
   } else if (activeGame === 'smash') {
     startSmashGame(true);
-  } else if (activeGame === 'conjugation') {
-    startConjugationGame(true);
+  } else if (activeGame === 'listening') {
+    startListeningGame(true);
   }
 }
 
 function showStudyOptions() {
   activeGame = null;
+  hideListeningViews();
+  if (listeningGameStartButton) listeningGameStartButton.classList.remove('hidden');
   renderGameOptions();
   window.clearInterval(smashTimerId);
   studyPanel.classList.remove('context-writing-active');
@@ -1805,6 +1823,7 @@ function showStudyOptions() {
 }
 
 function beginStudySession() {
+  hideListeningViews();
   studyPanel.classList.remove('context-writing-active');
   studyPanel.classList.remove('keyboard-visible');
   if (setReviewList) setReviewList.classList.add('hidden');
@@ -1893,6 +1912,7 @@ function renderContextGameCard() {
 
 function startContextWritingGame() {
   if (!currentCards.length) return;
+  hideListeningViews();
   studyPanel.classList.add('context-writing-active');
   studyPanel.classList.remove('keyboard-visible');
   contextInitialViewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
@@ -2019,6 +2039,7 @@ function renderConjugationParagraph() {
   activeInput?.focus({ preventScroll: true });
   conjugationGameFeedback.textContent = '';
   conjugationGameFeedback.className = 'status';
+  if (conjugationNewParagraph) conjugationNewParagraph.classList.add('hidden');
   conjugationGame.classList.remove('context-game-retry-active');
 }
 
@@ -2029,22 +2050,9 @@ function updateConjugationSubmitState() {
   conjugationGameSubmit.title = allFilled ? 'Validate answers' : 'Fill every blank first';
 }
 
-function saveConjugationState() {
-  if (!conjugationExercise) return;
-  conjugationGameSentence.querySelectorAll('[data-blank-index]').forEach((input) => {
-    conjugationAnswers[input.dataset.blankIndex] = input.value;
-  });
-  saveGameState('conjugation', {
-    exercise: conjugationExercise,
-    answers: conjugationAnswers,
-    blankIndex: conjugationBlankIndex,
-    completed: conjugationCompleted,
-  });
-}
-
-async function startConjugationGame(forceNew = false) {
+async function startConjugationGame() {
   if (!currentCards.length) return;
-  activeGame = 'conjugation';
+  hideListeningViews();
   studyPanel.classList.add('context-writing-active');
   studyPanel.classList.remove('keyboard-visible');
   if (setReviewList) setReviewList.classList.add('hidden');
@@ -2065,29 +2073,14 @@ async function startConjugationGame(forceNew = false) {
   if (conjugationGame) conjugationGame.classList.remove('hidden');
   if (conjugationGameEnglish) conjugationGameEnglish.classList.add('hidden');
   if (conjugationEnglishToggle) conjugationEnglishToggle.textContent = 'English';
-  // Clear the old paragraph first so its typed answers are not carried into the next one.
-  conjugationGameSentence.innerHTML = '';
-  conjugationAnswers = {};
-  // Pick up where you left off (no new AI request) unless the paragraph was finished or you asked for a new one.
-  const saved = forceNew ? null : readGameState('conjugation');
-  if (saved?.exercise && !saved.completed) {
-    conjugationExercise = saved.exercise;
-    conjugationAnswers = saved.answers || {};
-    conjugationBlankIndex = saved.blankIndex || 0;
-    conjugationCompleted = false;
-    renderConjugationParagraph();
-    return;
-  }
-
   conjugationGameFeedback.textContent = 'Creating your paragraph...';
   conjugationGameFeedback.className = 'status';
   try {
     conjugationExercise = await requestConjugationExercise();
     conjugationBlankIndex = 0;
     conjugationAnswers = {};
-    conjugationCompleted = false;
+    if (conjugationNewParagraph) conjugationNewParagraph.classList.add('hidden');
     renderConjugationParagraph();
-    saveConjugationState();
   } catch (error) {
     conjugationGameFeedback.textContent = `Could not create the paragraph: ${error.message}`;
     conjugationGameFeedback.className = 'status error';
@@ -2123,9 +2116,262 @@ function saveSmashState() {
   saveGameState('smash', smashState);
 }
 
+// ---------------- Listening game ----------------
+// Hear a sentence from an earlier Conjugation Station paragraph and put its words in the right order.
+const LISTENING_ROUNDS = 5;
+
+function listeningWords(sentence) {
+  return String(sentence || '').split(/\s+/)
+    .map((word) => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, ''))
+    .filter(Boolean);
+}
+
+function listeningNorm(word) {
+  return String(word || '').toLocaleLowerCase('uk-UA');
+}
+
+// Whole sentences (with the blanks filled in) from a saved paragraph, short enough to rearrange.
+function sentencesFromExercise(exercise) {
+  const filled = String(exercise.paragraph || '')
+    .replace(/\{(\d+)\}/g, (_, index) => exercise.blanks?.[Number(index)]?.answer || '');
+  return (filled.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g) || [])
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => {
+      const count = listeningWords(sentence).length;
+      return !/[{}]/.test(sentence) && sentence.length <= 200 && count >= 3 && count <= 14;
+    });
+}
+
+function getListeningSentencePool() {
+  const history = readConjugationHistory()[currentSetId] || [];
+  return [...new Set(history.flatMap(sentencesFromExercise))];
+}
+
+// Only used when the saved paragraphs do not hold enough sentences. It does not touch the
+// Conjugation Station word tracking; the new paragraph is just added to the saved ones.
+async function generateParagraphForListening() {
+  const config = window.FLASHCARDS_CONFIG || {};
+  const words = shuffledCopy(currentCards).slice(0, 10).map((card) => ({
+    infinitive: card.front,
+    meaning: card.back,
+    context: card.phrase || '',
+  }));
+  const response = await fetch(getConjugationFunctionUrl(), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: config.supabaseAnonKey,
+      Authorization: `Bearer ${config.supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ mode: 'generate', words }),
+  });
+  const result = await response.json();
+  if (!response.ok || result.error || !result.paragraph || !Array.isArray(result.blanks)) {
+    throw new Error(result.error || 'The AI did not return a valid paragraph.');
+  }
+  recordConjugationHistory(result);
+}
+
+async function newListeningState() {
+  const previous = readGameState('listening');
+  const recent = new Set(previous?.sentences || []);
+  let pool = getListeningSentencePool();
+  let fresh = pool.filter((sentence) => !recent.has(sentence));
+
+  for (let attempt = 0; attempt < 2 && fresh.length < LISTENING_ROUNDS; attempt += 1) {
+    try {
+      await generateParagraphForListening();
+    } catch (error) {
+      break;
+    }
+    pool = getListeningSentencePool();
+    fresh = pool.filter((sentence) => !recent.has(sentence));
+  }
+
+  const sentences = [
+    ...shuffledCopy(fresh),
+    ...shuffledCopy(pool.filter((sentence) => recent.has(sentence))),
+  ].slice(0, LISTENING_ROUNDS);
+  return { sentences, roundIndex: 0, correct: 0, finished: false };
+}
+
+function loadListeningState() {
+  const saved = readGameState('listening');
+  if (!saved || saved.finished || !Array.isArray(saved.sentences) || !saved.sentences.length) return null;
+  if ((saved.roundIndex || 0) >= saved.sentences.length) return null;
+  return saved;
+}
+
+function saveListeningState() {
+  saveGameState('listening', listeningState);
+}
+
+function hideListeningViews() {
+  if (listeningGame) listeningGame.classList.add('hidden');
+  if (listeningResults) listeningResults.classList.add('hidden');
+  if (listeningGameStartButton) listeningGameStartButton.classList.add('hidden');
+}
+
+function drawListeningRound() {
+  const { words, placed, finished } = listeningRound;
+  const correctWords = listeningWords(listeningRound.sentence);
+  const chip = (word, extra = '') => `<button type="button" class="listening-word ${extra}" data-word-id="${word.id}"${finished ? ' disabled' : ''}>${escapeHtml(word.text)}</button>`;
+
+  listeningAnswer.innerHTML = placed.map((word, index) => {
+    const state = listeningRound.checked
+      ? (listeningNorm(word.text) === listeningNorm(correctWords[index]) ? 'correct' : 'wrong')
+      : '';
+    return chip(word, state);
+  }).join('');
+  listeningBank.innerHTML = words.filter((word) => !placed.includes(word)).map((word) => chip(word)).join('');
+  listeningCheck.disabled = finished || placed.length !== words.length;
+  listeningClear.disabled = finished || !placed.length;
+}
+
+function renderListeningRound() {
+  const sentence = listeningState.sentences[listeningState.roundIndex];
+  const words = listeningWords(sentence).map((text, id) => ({ id, text }));
+  const original = words.map((word) => word.id).join();
+  let shuffled = shuffledCopy(words);
+  for (let attempt = 0; attempt < 5 && shuffled.map((word) => word.id).join() === original && words.length > 1; attempt += 1) {
+    shuffled = shuffledCopy(words);
+  }
+  listeningRound = { sentence, words: shuffled, placed: [], attempts: 0, checked: false, finished: false };
+  listeningRoundLabel.textContent = `Sentence ${listeningState.roundIndex + 1} of ${listeningState.sentences.length}`;
+  listeningFeedback.textContent = '';
+  listeningFeedback.className = 'status';
+  listeningNext.classList.add('hidden');
+  drawListeningRound();
+  // Start loading the sound now so it is ready when you tap play.
+  downloadAndCacheClip(audioText(sentence)).catch(() => {});
+}
+
+function playListeningSentence() {
+  if (!listeningRound) return;
+  speakUkrainianWithCloudVoice(listeningRound.sentence, listeningPlay, '🔊 Play sentence');
+}
+
+function handleListeningWord(event) {
+  const button = event.target.closest('.listening-word');
+  if (!button || !listeningRound || listeningRound.finished) return;
+  const id = Number(button.dataset.wordId);
+  const word = listeningRound.words.find((candidate) => candidate.id === id);
+  if (!word) return;
+  listeningRound.checked = false;
+  if (listeningRound.placed.includes(word)) listeningRound.placed = listeningRound.placed.filter((placed) => placed !== word);
+  else listeningRound.placed.push(word);
+  listeningFeedback.textContent = '';
+  listeningFeedback.className = 'status';
+  drawListeningRound();
+}
+
+function checkListeningAnswer() {
+  if (!listeningRound || listeningRound.finished) return;
+  const correctWords = listeningWords(listeningRound.sentence);
+  const isCorrect = listeningRound.placed.every((word, index) => listeningNorm(word.text) === listeningNorm(correctWords[index]));
+  listeningRound.attempts += 1;
+  listeningRound.checked = true;
+
+  if (isCorrect) {
+    if (listeningRound.attempts === 1) listeningState.correct += 1;
+    listeningRound.finished = true;
+    listeningFeedback.textContent = `Correct! ${listeningRound.sentence}`;
+    listeningFeedback.className = 'status success';
+  } else if (listeningRound.attempts >= 2) {
+    listeningRound.finished = true;
+    // Fill the answer in the right order, using each word chip once.
+    const unused = [...listeningRound.words];
+    listeningRound.placed = correctWords.map((text) => {
+      const index = unused.findIndex((word) => listeningNorm(word.text) === listeningNorm(text));
+      return unused.splice(index, 1)[0];
+    });
+    listeningRound.checked = false;
+    listeningFeedback.textContent = `The sentence is: ${listeningRound.sentence}`;
+    listeningFeedback.className = 'status error';
+  } else {
+    listeningFeedback.textContent = 'Not quite. The red words are in the wrong place. Try again.';
+    listeningFeedback.className = 'status error';
+  }
+
+  if (listeningRound.finished) listeningNext.classList.remove('hidden');
+  drawListeningRound();
+}
+
+function advanceListeningGame() {
+  listeningState.roundIndex += 1;
+  if (listeningState.roundIndex >= listeningState.sentences.length) {
+    listeningState.finished = true;
+    saveListeningState();
+    listeningGame.classList.add('hidden');
+    listeningResults.classList.remove('hidden');
+    listeningScore.textContent = `${listeningState.correct} of ${listeningState.sentences.length} right on the first try.`;
+    return;
+  }
+  saveListeningState();
+  renderListeningRound();
+}
+
+async function startListeningGame(forceNew = false) {
+  if (!currentCards.length) return;
+  activeGame = 'listening';
+  window.clearInterval(smashTimerId);
+
+  app.classList.add('hidden');
+  studyPanel.classList.remove('hidden');
+  studyPanel.classList.add('context-writing-active');
+  studyPanel.classList.remove('keyboard-visible');
+  if (tabBar) tabBar.classList.add('hidden');
+  if (navBackButton) navBackButton.classList.remove('hidden');
+  if (studyGameOptions) studyGameOptions.classList.add('hidden');
+  if (setReviewList) setReviewList.classList.add('hidden');
+  if (beginStudyButton) beginStudyButton.classList.add('hidden');
+  if (contextGameStartButton) contextGameStartButton.classList.add('hidden');
+  if (conjugationGameStartButton) conjugationGameStartButton.classList.add('hidden');
+  if (smashGameStartButton) smashGameStartButton.classList.add('hidden');
+  if (listeningGameStartButton) listeningGameStartButton.classList.add('hidden');
+  if (studySetHeaderButton) studySetHeaderButton.classList.add('hidden');
+  if (studySettingsButton) studySettingsButton.classList.remove('hidden');
+  if (smashLanguageToggle) smashLanguageToggle.classList.add('hidden');
+  if (studyTitle) studyTitle.classList.add('hidden');
+  if (flashcard) flashcard.classList.add('hidden');
+  if (studyActions) studyActions.classList.add('hidden');
+  if (studyFooter) studyFooter.classList.add('hidden');
+  if (contextGame) contextGame.classList.add('hidden');
+  if (contextResults) contextResults.classList.add('hidden');
+  if (conjugationGame) conjugationGame.classList.add('hidden');
+  if (smashGame) smashGame.classList.add('hidden');
+  if (smashResults) smashResults.classList.add('hidden');
+  if (listeningResults) listeningResults.classList.add('hidden');
+  listeningGame.classList.remove('hidden');
+
+  const saved = forceNew ? null : loadListeningState();
+  if (saved) {
+    listeningState = saved;
+  } else {
+    listeningRound = null;
+    listeningAnswer.innerHTML = '';
+    listeningBank.innerHTML = '';
+    listeningCheck.disabled = true;
+    listeningClear.disabled = true;
+    listeningNext.classList.add('hidden');
+    listeningFeedback.textContent = 'Getting sentences...';
+    listeningFeedback.className = 'status';
+    listeningState = await newListeningState();
+    if (activeGame !== 'listening') return;
+    if (!listeningState.sentences.length) {
+      listeningFeedback.textContent = 'No sentences are available yet. Play Conjugation Station once, or try again when you are online.';
+      listeningFeedback.className = 'status error';
+      return;
+    }
+    saveListeningState();
+  }
+  renderListeningRound();
+}
+
 function startSmashGame(forceNew = false) {
   if (!currentCards.length) return;
 
+  hideListeningViews();
   smashState = (!forceNew && loadSmashState()) || newSmashState();
   smashRoundIndex = smashState.roundIndex;
   smashWrongCount = smashState.wrong;
@@ -2301,14 +2547,12 @@ async function validateConjugationAnswer() {
     conjugationGameFeedback.textContent = 'Congratulations! You finished this paragraph!';
     conjugationGameFeedback.className = 'status success';
     conjugationGameSubmit.disabled = true;
-    conjugationCompleted = true;
-    saveConjugationState();
+    if (conjugationNewParagraph) conjugationNewParagraph.classList.remove('hidden');
     return;
   }
 
   conjugationGameFeedback.textContent = `${correctCount} of ${inputs.length} correct. Corrections: ${wrongAnswers.join(' | ')}`;
   conjugationGameFeedback.className = 'status error';
-  saveConjugationState();
 }
 
 function updateContextKeyboardLayout() {
@@ -2867,17 +3111,17 @@ function unlockCloudAudio() {
   cloudAudio.play().catch(() => {});
 }
 
-function showSpeakButtonMessage(message) {
-  if (!speakButton) return;
-  speakButton.textContent = message;
+function showSpeakButtonMessage(message, button = speakButton, label = speakButtonLabel) {
+  if (!button) return;
+  button.textContent = message;
   window.setTimeout(() => {
-    if (speakButton.textContent === message) speakButton.textContent = speakButtonLabel;
+    if (button.textContent === message) button.textContent = label;
   }, 3000);
 }
 
 // Only the Gemini voice is used for Ukrainian. If it cannot be loaded the button says so, because
 // quietly switching to the much poorer device voice just made the same word sound different each time.
-async function speakUkrainianWithCloudVoice(text) {
+async function speakUkrainianWithCloudVoice(text, button = speakButton, label = speakButtonLabel) {
   const cleanText = audioText(text);
   if (!cleanText) return;
 
@@ -2890,9 +3134,9 @@ async function speakUkrainianWithCloudVoice(text) {
     let clip = await readCachedClip(audioKey(cleanText));
     if (!clip) {
       // Not on this device yet: download it from the server, which generates it first if it is missing.
-      if (speakButton) {
-        speakButton.disabled = true;
-        speakButton.textContent = 'Loading...';
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Loading...';
       }
       try {
         clip = await downloadAndCacheClip(cleanText);
@@ -2911,10 +3155,10 @@ async function speakUkrainianWithCloudVoice(text) {
     else if (/rate limit|too_many_requests/i.test(String(error && error.message))) failureMessage = '🔊 Daily voice limit reached';
     else failureMessage = '🔊 Could not load, tap to retry';
   } finally {
-    if (speakButton) {
-      speakButton.disabled = false;
-      speakButton.textContent = speakButtonLabel;
-      if (failureMessage && requestId === speakRequestId) showSpeakButtonMessage(failureMessage);
+    if (button) {
+      button.disabled = false;
+      button.textContent = label;
+      if (failureMessage && requestId === speakRequestId) showSpeakButtonMessage(failureMessage, button, label);
     }
   }
 }
@@ -2945,7 +3189,9 @@ backButton.addEventListener('click', () => {
   const smashResultsAreOpen = smashResults && !smashResults.classList.contains('hidden');
   const contextResultsAreOpen = contextResults && !contextResults.classList.contains('hidden');
   const flashcardStudyIsOpen = flashcard && !flashcard.classList.contains('hidden');
-  if (contextGameIsOpen || conjugationGameIsOpen || smashGameIsOpen || smashResultsAreOpen || contextResultsAreOpen || flashcardStudyIsOpen) {
+  const listeningIsOpen = (listeningGame && !listeningGame.classList.contains('hidden'))
+    || (listeningResults && !listeningResults.classList.contains('hidden'));
+  if (listeningIsOpen || contextGameIsOpen || conjugationGameIsOpen || smashGameIsOpen || smashResultsAreOpen || contextResultsAreOpen || flashcardStudyIsOpen) {
     showStudyOptions();
     return;
   }
@@ -3060,7 +3306,7 @@ if (contextGameStartButton) {
 }
 
 if (conjugationGameStartButton) {
-  conjugationGameStartButton.addEventListener('click', () => startConjugationGame(false));
+  conjugationGameStartButton.addEventListener('click', startConjugationGame);
 }
 
 if (smashGameStartButton) {
@@ -3079,6 +3325,24 @@ if (smashLanguageToggle) {
   });
 }
 
+if (listeningGameStartButton) listeningGameStartButton.addEventListener('click', () => startListeningGame(false));
+if (listeningPlayAgain) listeningPlayAgain.addEventListener('click', () => startListeningGame(true));
+if (listeningPlay) listeningPlay.addEventListener('click', playListeningSentence);
+if (listeningCheck) listeningCheck.addEventListener('click', checkListeningAnswer);
+if (listeningNext) listeningNext.addEventListener('click', advanceListeningGame);
+if (listeningClear) {
+  listeningClear.addEventListener('click', () => {
+    if (!listeningRound || listeningRound.finished) return;
+    listeningRound.placed = [];
+    listeningRound.checked = false;
+    listeningFeedback.textContent = '';
+    listeningFeedback.className = 'status';
+    drawListeningRound();
+  });
+}
+if (listeningAnswer) listeningAnswer.addEventListener('click', handleListeningWord);
+if (listeningBank) listeningBank.addEventListener('click', handleListeningWord);
+
 if (smashPlayAgain) {
   smashPlayAgain.addEventListener('click', () => startSmashGame(true));
 }
@@ -3088,7 +3352,7 @@ if (conjugationGameSubmit) {
 }
 
 if (conjugationNewParagraph) {
-  conjugationNewParagraph.addEventListener('click', () => startConjugationGame(true));
+  conjugationNewParagraph.addEventListener('click', startConjugationGame);
 }
 
 if (conjugationEnglishToggle && conjugationGameEnglish) {
@@ -3100,7 +3364,7 @@ if (conjugationEnglishToggle && conjugationGameEnglish) {
     const exercise = conjugationExercise;
     conjugationGameEnglish.textContent = 'Translating...';
     requestConjugationTranslation(exercise.paragraph)
-      .then((translation) => { exercise.translation = translation; saveConjugationState(); })
+      .then((translation) => { exercise.translation = translation; })
       .catch(() => {})
       .finally(() => {
         if (conjugationExercise === exercise) {
@@ -3111,10 +3375,7 @@ if (conjugationEnglishToggle && conjugationGameEnglish) {
 }
 
 if (conjugationGameSentence) {
-    conjugationGameSentence.addEventListener('input', () => {
-    updateConjugationSubmitState();
-    saveConjugationState();
-  });
+    conjugationGameSentence.addEventListener('input', updateConjugationSubmitState);
   conjugationGameSentence.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();

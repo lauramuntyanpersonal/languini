@@ -8,11 +8,11 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Languini" />
     <title>Languini</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=20261130-6" />
-    <link rel="icon" href="./icon-192.png?v=20261130-6" type="image/png" sizes="192x192" />
-    <link rel="apple-touch-icon" href="./icon-192.png?v=20261130-6" sizes="192x192" type="image/png" />
-    <link rel="apple-touch-icon" href="./icon-512.png?v=20261130-6" sizes="512x512" type="image/png" />
-    <link rel="stylesheet" href="./style.css?v=20261130-6" />
+    <link rel="manifest" href="./manifest.webmanifest?v=20261130-7" />
+    <link rel="icon" href="./icon-192.png?v=20261130-7" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="./icon-192.png?v=20261130-7" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="./icon-512.png?v=20261130-7" sizes="512x512" type="image/png" />
+    <link rel="stylesheet" href="./style.css?v=20261130-7" />
   </head>
   <body>
     <div id="username-modal" class="username-modal hidden" aria-live="polite">
@@ -288,10 +288,10 @@
         </div>
 
         <div id="flashcard" class="flashcard" aria-live="polite">
+          <div class="progress-track flashcard-track" aria-hidden="true"><div id="flashcard-progress-bar" class="progress-bar"></div></div>
+          <span id="flashcard-progress" class="flashcard-progress"></span>
           <div class="card-side front-side">
             <span class="badge">Front</span>
-            <span id="flashcard-progress" class="flashcard-progress"></span>
-            <div class="progress-track" aria-hidden="true"><div id="flashcard-progress-bar" class="progress-bar"></div></div>
             <h2 id="front-text">Loading...</h2>
           </div>
           <div class="card-side back-side hidden" id="back-side">
@@ -411,6 +411,6 @@
         });
       }
     </script>
-    <script src="./app.js?v=20261130-6"></script>
+    <script src="./app.js?v=20261130-7"></script>
   </body>
 </html>

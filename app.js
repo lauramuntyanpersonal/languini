@@ -2587,6 +2587,22 @@ function startLongTest(forceNew = false, onlyKeys = null, round = 1) {
 }
 
 // ---------------- Listening Match ----------------
+// A word saved as "to read, to study" or "to read; to study" shows only its first meaning on a tile.
+function firstMeaning(text) {
+  let depth = 0;
+  let end = text.length;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '(') depth += 1;
+    else if (character === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (character === ',' || character === ';' || character === '/')) {
+      end = index;
+      break;
+    }
+  }
+  return text.slice(0, end).trim() || text.trim();
+}
+
 // Hear a Ukrainian word (the word is not shown) and tap its English meaning, like Smash the Match.
 function newLmatchState() {
   const previous = readGameState('lmatch');
@@ -2628,13 +2644,13 @@ function renderLmatchRound() {
 
   // Tiles show English meanings, all different from each other, preferring the same kind of word.
   const targetType = getSmashWordType(target);
-  const others = currentCards.filter((card) => card !== target && card.back && card.back !== target.back);
+  const others = currentCards.filter((card) => card !== target && card.back && firstMeaning(card.back) !== firstMeaning(target.back));
   const ordered = [
     ...shuffledCopy(others.filter((card) => getSmashWordType(card) === targetType)),
     ...shuffledCopy(others.filter((card) => getSmashWordType(card) !== targetType)),
   ];
-  const seen = new Set([target.back]);
-  const distractors = ordered.filter((card) => !seen.has(card.back) && seen.add(card.back)).slice(0, 8);
+  const seen = new Set([firstMeaning(target.back)]);
+  const distractors = ordered.filter((card) => !seen.has(firstMeaning(card.back)) && seen.add(firstMeaning(card.back))).slice(0, 8);
   const choices = shuffledCopy([target, ...distractors]);
 
   lmatchTarget = target;
@@ -2642,19 +2658,15 @@ function renderLmatchRound() {
   window.clearInterval(lmatchTimerId);
   lmatchRoundLabel.textContent = `Round ${lmatchState.roundIndex + 1} of ${lmatchState.queue.length}`;
   lmatchTimer.textContent = '0.0s';
-  lmatchFeedback.textContent = 'Press play and listen to the whole word first.';
+  lmatchFeedback.textContent = 'Press play to hear the word.';
   lmatchFeedback.className = 'status';
-  lmatchGrid.innerHTML = choices.map((card) => `<button class="smash-choice" type="button" data-card-id="${escapeHtml(cardKey(card))}" disabled>${formatSmashLabel(card.back)}</button>`).join('');
+  lmatchGrid.innerHTML = choices.map((card) => `<button class="smash-choice" type="button" data-card-id="${escapeHtml(cardKey(card))}">${formatSmashLabel(firstMeaning(card.back))}</button>`).join('');
 }
 
-// The tiles stay locked until the word has played once; the clock starts when they unlock.
-// If the sound cannot be loaded they unlock anyway so the game never gets stuck.
-function unlockLmatchTiles(target, message = '') {
+// You can tap an answer at any time. The clock starts when the word starts playing, or on your first tap.
+function startLmatchClock(target) {
   if (lmatchTarget !== target || lmatchHeard) return;
   lmatchHeard = true;
-  lmatchFeedback.textContent = message;
-  lmatchFeedback.className = 'status';
-  [...lmatchGrid.children].forEach((button) => { button.disabled = false; });
   lmatchRoundStartedAt = performance.now();
   window.clearInterval(lmatchTimerId);
   lmatchTimerId = window.setInterval(() => {
@@ -2666,15 +2678,20 @@ function playLmatchWord() {
   if (!lmatchTarget) return;
   const target = lmatchTarget;
   speakUkrainianWithCloudVoice(target.front, lmatchPlay, '🔊 Play word', {
-    onEnded: () => unlockLmatchTiles(target),
-    onFailed: () => unlockLmatchTiles(target, 'The word could not be played, but you can still choose.'),
+    onStarted: () => startLmatchClock(target),
+    onFailed: () => {
+      startLmatchClock(target);
+      lmatchFeedback.textContent = 'The word could not be played, but you can still choose.';
+      lmatchFeedback.className = 'status';
+    },
   });
 }
 
 function handleLmatchChoice(event) {
   const choice = event.target.closest('.smash-choice');
-  if (!choice || choice.disabled || !lmatchHeard) return;
+  if (!choice || choice.disabled) return;
   choice.blur();
+  startLmatchClock(lmatchTarget);
   const isCorrect = choice.dataset.cardId === cardKey(lmatchTarget);
   const elapsed = (performance.now() - lmatchRoundStartedAt) / 1000;
   choice.disabled = true;
@@ -3542,6 +3559,7 @@ async function speakUkrainianWithCloudVoice(text, button = speakButton, label = 
       if (callbacks.onEnded) callbacks.onEnded();
     };
     await cloudAudio.play();
+    if (callbacks.onStarted) callbacks.onStarted();
   } catch (error) {
     if (callbacks.onFailed && requestId === speakRequestId) callbacks.onFailed();
     if (error && error.name === 'NotAllowedError') failureMessage = '🔊 Tap again to play';

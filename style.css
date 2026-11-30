@@ -1591,7 +1591,8 @@ button.mini {
 }
 
 /* Long Test progress, shown in the top corner of the card so it does not change the layout */
-#context-game {
+#context-game,
+#conjugation-game {
   position: relative;
 }
 

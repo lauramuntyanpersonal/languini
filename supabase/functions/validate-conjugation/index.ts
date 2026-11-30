@@ -207,9 +207,9 @@ Deno.serve(async (request) => {
     if (!apiKey) throw new Error("GEMINI_API_KEY is not configured");
 
     if (body.mode === "generate") {
-      const words = Array.isArray(body.words) ? body.words.slice(0, 10) : [];
+      const words = Array.isArray(body.words) ? body.words.slice(0, 5) : [];
       const prompt = `
-Write a short beginner Ukrainian paragraph with exactly ${words.length} blanks, one per vocabulary item, as a grammar fill-in exercise.
+Write a very short beginner Ukrainian paragraph of 2 to 4 short simple sentences (about 30 words at most) with exactly ${words.length} blanks, one per vocabulary item, as a grammar fill-in exercise.
 
 Vocabulary JSON:
 ${JSON.stringify(words)}
@@ -221,9 +221,10 @@ Rules:
 - Each placeholder has exactly one blanks entry, and each vocabulary item is one blank.
 - Verbs: the answer is an inflected form, never the infinitive. Nouns and adjectives: use a declined form.
 - The paragraph must be natural Ukrainian, never Russian, with no explanations inside it. Use Ukrainian spelling and vocabulary only.
+- Keep it short and simple: every sentence under 10 words, no long or compound sentences.
 - "alternatives" lists other correct forms, usually empty.
 `;
-      const exercise = await askGemini(prompt, apiKey, 900);
+      const exercise = await askGemini(prompt, apiKey, 700);
       return new Response(JSON.stringify(exercise), { headers: jsonHeaders });
     }
 

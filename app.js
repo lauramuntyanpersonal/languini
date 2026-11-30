@@ -1907,9 +1907,7 @@ function renderContextGameCard() {
 
   const contextProgressLabel = document.getElementById('context-game-progress');
   if (contextProgressLabel) {
-    contextProgressLabel.textContent = isLongTest()
-      ? `${Math.min((contextProgress.position || 0) + 1, contextQueue.length)} / ${contextQueue.length}`
-      : '';
+    contextProgressLabel.textContent = `${Math.min((contextProgress.position || 0) + 1, contextQueue.length)} / ${contextQueue.length}`;
   }
   contextGameMeaning.textContent = card.back || 'Translate the word from context';
   // The Long Test keeps the example sentence box (so the screen and keyboard layout are identical to the
@@ -1997,7 +1995,7 @@ async function requestConjugationExercise() {
     availableCards = shuffledCopy(currentCards);
   }
 
-  const wordCount = Math.min(10, availableCards.length);
+  const wordCount = Math.min(5, availableCards.length);
   const words = availableCards.slice(0, wordCount).map((card) => ({
     infinitive: card.front,
     meaning: card.back,
@@ -2063,6 +2061,10 @@ function renderConjugationParagraph() {
 function updateConjugationSubmitState() {
   const inputs = [...conjugationGameSentence.querySelectorAll('.conjugation-inline-answer')];
   const allFilled = inputs.length > 0 && inputs.every((input) => input.value.trim());
+  const conjugationProgress = document.getElementById('conjugation-game-progress');
+  if (conjugationProgress) {
+    conjugationProgress.textContent = inputs.length ? `${inputs.filter((input) => input.value.trim()).length} / ${inputs.length} filled` : '';
+  }
   conjugationGameSubmit.disabled = !allFilled;
   conjugationGameSubmit.title = allFilled ? 'Validate answers' : 'Fill every blank first';
 }
@@ -2168,7 +2170,7 @@ function getListeningSentencePool() {
 // Conjugation Station word tracking; the new paragraph is just added to the saved ones.
 async function generateParagraphForListening() {
   const config = window.FLASHCARDS_CONFIG || {};
-  const words = shuffledCopy(currentCards).slice(0, 10).map((card) => ({
+  const words = shuffledCopy(currentCards).slice(0, 5).map((card) => ({
     infinitive: card.front,
     meaning: card.back,
     context: card.phrase || '',
@@ -2683,16 +2685,17 @@ function renderSmashRound() {
   }
 
   const targetType = getSmashWordType(target);
-  const sameType = currentCards.filter((card) => card !== target && getSmashWordType(card) === targetType);
-  const otherWords = currentCards.filter((card) => card !== target && !sameType.includes(card));
+  const differentMeaning = (card) => card !== target && firstMeaning(card.back) !== firstMeaning(target.back);
+  const sameType = currentCards.filter((card) => differentMeaning(card) && getSmashWordType(card) === targetType);
+  const otherWords = currentCards.filter((card) => differentMeaning(card) && !sameType.includes(card));
   const distractors = shuffledCopy([...sameType, ...otherWords]).slice(0, 8);
   const choices = shuffledCopy([target, ...distractors]);
   smashCurrentTarget = target;
-  smashPrompt.textContent = smashPromptLanguage === 'en' ? target.back : target.front;
+  smashPrompt.textContent = smashPromptLanguage === 'en' ? firstMeaning(target.back) : target.front;
   smashRound.textContent = `Round ${smashRoundIndex + 1} of ${smashState.queue.length}`;
   smashFeedback.textContent = '';
   smashFeedback.className = 'status';
-  smashGrid.innerHTML = choices.map((card) => `<button class="smash-choice" type="button" data-card-id="${escapeHtml(cardKey(card))}">${formatSmashLabel(smashPromptLanguage === 'en' ? card.front : card.back)}</button>`).join('');
+  smashGrid.innerHTML = choices.map((card) => `<button class="smash-choice" type="button" data-card-id="${escapeHtml(cardKey(card))}">${formatSmashLabel(smashPromptLanguage === 'en' ? card.front : firstMeaning(card.back))}</button>`).join('');
   smashRoundStartedAt = performance.now();
   window.clearInterval(smashTimerId);
   smashTimerId = window.setInterval(() => {

@@ -168,7 +168,7 @@ Duplicates are merged when you upload more words later.
 
 ## The games
 
-Open a set and pick a mode. Flashcards, the context game, the matching game and Listening remember where you stopped, per set, on the device you are using, so going back to the menu and returning picks up where you left off. The game button shows "Continue · …" and a **Start over** button appears under the list. Inside a game, **Settings** then **Start over** restarts it too.
+Open a set and pick a mode. Flashcards, the context game, the matching game and Listening remember where you stopped, per set, on the device you are using, so going back to the menu and returning picks up where you left off. A game left part-way shows "Resume" on its button (nothing is shown once it is finished). To restart, open the game and choose **Settings**, then **Start over**.
 
 - **Study:** flashcards. Tap to flip, tap the speaker to hear the word, and use **Previous** and **Next** to move. A line and bar at the top show "Card 12 of 50". After flipping a card, tap **Got it** or **Still learning** to rate it. At the end you see how many you knew, a list of the words you marked "still learning", and a **Review N words again** button that starts a new round with only those words (and repeats until you know them all). The Ukrainian side is spoken by a Gemini AI voice (see [Pronunciation audio](#pronunciation-audio)); the English side uses the device's own voice.
 - **Word writing:** you see the English meaning and an example sentence, and type the Ukrainian word. Wrong words are re-queued so you see them again. The score only counts the first time you answer each word, so it can never be higher than the number of words, and the results list the words you missed in that first round.

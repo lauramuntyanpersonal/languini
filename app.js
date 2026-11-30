@@ -87,7 +87,6 @@ const listeningNext = document.getElementById('listening-next');
 const listeningScore = document.getElementById('listening-score');
 const listeningPlayAgain = document.getElementById('listening-play-again');
 const restartGameButton = document.getElementById('restart-game-button');
-const gameRestartRow = document.getElementById('game-restart-row');
 const flashcardProgress = document.getElementById('flashcard-progress');
 const flashcardProgressBar = document.getElementById('flashcard-progress-bar');
 const rateRow = document.getElementById('rate-row');
@@ -1713,61 +1712,27 @@ function showContextResults(completed = false) {
   renderContextResults();
 }
 
-const GAME_NAMES = { flashcards: 'Flashcards', context: 'Context word', smash: 'Smash the Match', listening: 'Listening' };
-
-// Shows "Continue" progress on each game button and a Start over button for games with saved progress.
+// Shows "Resume" on a game button when that game was left part-way. A finished game shows nothing.
 function renderGameOptions() {
-  const progress = {};
-  const restartable = [];
+  const resumable = new Set();
 
   const flash = readGameState('flashcards');
-  if (flash && Array.isArray(flash.queue) && flash.queue.length) {
-    restartable.push('flashcards');
-    progress.flashcards = flash.complete ? 'Finished' : (flash.position > 0 || flash.round > 1)
-      ? `Continue · card ${flash.position + 1} of ${flash.queue.length}` : '';
+  if (flash && Array.isArray(flash.queue) && flash.queue.length && !flash.complete && (flash.position > 0 || flash.round > 1)) {
+    resumable.add('flashcards');
   }
 
   const context = readContextProgress()[currentSetId];
-  if (context && Array.isArray(context.queue) && (context.position > 0 || context.complete)) {
-    restartable.push('context');
-    progress.context = context.complete ? 'Finished' : `Continue · ${context.position} of ${context.queue.length}`;
-  }
+  if (context && Array.isArray(context.queue) && !context.complete && context.position > 0) resumable.add('context');
 
   const smash = readGameState('smash');
-  if (smash && Array.isArray(smash.queue) && (smash.roundIndex > 0 || smash.finished)) {
-    if (!smash.finished) {
-      restartable.push('smash');
-      progress.smash = `Continue · round ${smash.roundIndex + 1} of ${smash.queue.length}`;
-    }
-  }
+  if (smash && Array.isArray(smash.queue) && !smash.finished && smash.roundIndex > 0) resumable.add('smash');
 
   const listening = readGameState('listening');
-  if (listening && Array.isArray(listening.sentences) && !listening.finished && listening.roundIndex > 0) {
-    restartable.push('listening');
-    progress.listening = `Continue · sentence ${listening.roundIndex + 1} of ${listening.sentences.length}`;
-  }
+  if (listening && Array.isArray(listening.sentences) && !listening.finished && listening.roundIndex > 0) resumable.add('listening');
 
   document.querySelectorAll('[data-progress]').forEach((element) => {
-    element.textContent = progress[element.dataset.progress] || '';
+    element.textContent = resumable.has(element.dataset.progress) ? 'Resume' : '';
   });
-
-  if (gameRestartRow) {
-    gameRestartRow.classList.toggle('hidden', restartable.length === 0);
-    gameRestartRow.innerHTML = restartable.length
-      ? `<span>Start over:</span>${restartable.map((game) => `<button type="button" class="ghost mini" data-restart="${game}">${GAME_NAMES[game]}</button>`).join('')}`
-      : '';
-  }
-}
-
-function resetGameProgress(game) {
-  if (game === 'context') {
-    const all = readContextProgress();
-    delete all[currentSetId];
-    localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify(all));
-    if (getCloudConfig()) syncUserDataToCloud();
-    return;
-  }
-  clearGameState(game);
 }
 
 function restartActiveGame() {
@@ -3191,7 +3156,7 @@ backButton.addEventListener('click', () => {
   const flashcardStudyIsOpen = flashcard && !flashcard.classList.contains('hidden');
   const listeningIsOpen = (listeningGame && !listeningGame.classList.contains('hidden'))
     || (listeningResults && !listeningResults.classList.contains('hidden'));
-  if (listeningIsOpen || contextGameIsOpen || conjugationGameIsOpen || smashGameIsOpen || smashResultsAreOpen || contextResultsAreOpen || flashcardStudyIsOpen) {
+  if (activeGame || listeningIsOpen || contextGameIsOpen || conjugationGameIsOpen || smashGameIsOpen || smashResultsAreOpen || contextResultsAreOpen || flashcardStudyIsOpen) {
     showStudyOptions();
     return;
   }
@@ -3482,14 +3447,6 @@ if (restartGameButton) {
   restartGameButton.addEventListener('click', restartActiveGame);
 }
 
-if (gameRestartRow) {
-  gameRestartRow.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-restart]');
-    if (!button || !window.confirm(`Start ${GAME_NAMES[button.dataset.restart]} over?`)) return;
-    resetGameProgress(button.dataset.restart);
-    renderGameOptions();
-  });
-}
 
 if (shuffleCardsButton) {
   shuffleCardsButton.addEventListener('click', () => {

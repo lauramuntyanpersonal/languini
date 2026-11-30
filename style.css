@@ -1458,19 +1458,6 @@ button.mini {
   text-align: right;
 }
 
-.game-restart-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.game-restart-row.hidden {
-  display: none;
-}
-
 .flashcard-progress {
   display: block;
   margin: 6px 0 4px;

@@ -2182,7 +2182,8 @@ function hideListeningViews() {
 function drawListeningRound() {
   const { words, placed, finished } = listeningRound;
   const correctWords = listeningWords(listeningRound.sentence);
-  const chip = (word, extra = '') => `<button type="button" class="listening-word ${extra}" data-word-id="${word.id}"${finished ? ' disabled' : ''}>${escapeHtml(word.text)}</button>`;
+  const locked = finished || !listeningRound.heard;
+  const chip = (word, extra = '') => `<button type="button" class="listening-word ${extra}" data-word-id="${word.id}"${locked ? ' disabled' : ''}>${escapeHtml(word.text)}</button>`;
 
   listeningAnswer.innerHTML = placed.map((word, index) => {
     const state = listeningRound.checked
@@ -2191,8 +2192,8 @@ function drawListeningRound() {
     return chip(word, state);
   }).join('');
   listeningBank.innerHTML = words.filter((word) => !placed.includes(word)).map((word) => chip(word)).join('');
-  listeningCheck.disabled = finished || placed.length !== words.length;
-  listeningClear.disabled = finished || !placed.length;
+  listeningCheck.disabled = locked || placed.length !== words.length;
+  listeningClear.disabled = locked || !placed.length;
 }
 
 function renderListeningRound() {
@@ -2203,9 +2204,9 @@ function renderListeningRound() {
   for (let attempt = 0; attempt < 5 && shuffled.map((word) => word.id).join() === original && words.length > 1; attempt += 1) {
     shuffled = shuffledCopy(words);
   }
-  listeningRound = { sentence, words: shuffled, placed: [], attempts: 0, checked: false, finished: false };
+  listeningRound = { sentence, words: shuffled, placed: [], attempts: 0, checked: false, finished: false, heard: false };
   listeningRoundLabel.textContent = `Sentence ${listeningState.roundIndex + 1} of ${listeningState.sentences.length}`;
-  listeningFeedback.textContent = '';
+  listeningFeedback.textContent = 'Press play and listen to the whole sentence first.';
   listeningFeedback.className = 'status';
   listeningTranslation.classList.add('hidden');
   listeningTranslation.textContent = '';
@@ -2236,14 +2237,28 @@ async function showListeningTranslation(round) {
   }
 }
 
+// The words stay locked until the whole sentence has played once. If the sound cannot be loaded the
+// words are unlocked anyway, so the game never gets stuck.
+function unlockListeningWords(round, message = '') {
+  if (listeningRound !== round || round.heard) return;
+  round.heard = true;
+  listeningFeedback.textContent = message;
+  listeningFeedback.className = 'status';
+  drawListeningRound();
+}
+
 function playListeningSentence() {
   if (!listeningRound) return;
-  speakUkrainianWithCloudVoice(listeningRound.sentence, listeningPlay, '🔊 Play sentence');
+  const round = listeningRound;
+  speakUkrainianWithCloudVoice(round.sentence, listeningPlay, '🔊 Play sentence', {
+    onEnded: () => unlockListeningWords(round),
+    onFailed: () => unlockListeningWords(round, 'The sentence could not be played, but you can still put the words in order.'),
+  });
 }
 
 function handleListeningWord(event) {
   const button = event.target.closest('.listening-word');
-  if (!button || !listeningRound || listeningRound.finished) return;
+  if (!button || !listeningRound || listeningRound.finished || !listeningRound.heard) return;
   const id = Number(button.dataset.wordId);
   const word = listeningRound.words.find((candidate) => candidate.id === id);
   if (!word) return;
@@ -3115,7 +3130,7 @@ function showSpeakButtonMessage(message, button = speakButton, label = speakButt
 
 // Only the Gemini voice is used for Ukrainian. If it cannot be loaded the button says so, because
 // quietly switching to the much poorer device voice just made the same word sound different each time.
-async function speakUkrainianWithCloudVoice(text, button = speakButton, label = speakButtonLabel) {
+async function speakUkrainianWithCloudVoice(text, button = speakButton, label = speakButtonLabel, callbacks = {}) {
   const cleanText = audioText(text);
   if (!cleanText) return;
 
@@ -3142,9 +3157,13 @@ async function speakUkrainianWithCloudVoice(text, button = speakButton, label = 
     if (requestId !== speakRequestId) return;
     const clipUrl = URL.createObjectURL(clip);
     cloudAudio.src = clipUrl;
-    cloudAudio.onended = () => URL.revokeObjectURL(clipUrl);
+    cloudAudio.onended = () => {
+      URL.revokeObjectURL(clipUrl);
+      if (callbacks.onEnded) callbacks.onEnded();
+    };
     await cloudAudio.play();
   } catch (error) {
+    if (callbacks.onFailed && requestId === speakRequestId) callbacks.onFailed();
     if (error && error.name === 'NotAllowedError') failureMessage = '🔊 Tap again to play';
     else if (/rate limit|too_many_requests/i.test(String(error && error.message))) failureMessage = '🔊 Daily voice limit reached';
     else failureMessage = '🔊 Could not load, tap to retry';

@@ -89,20 +89,6 @@ const listeningNext = document.getElementById('listening-next');
 const listeningScore = document.getElementById('listening-score');
 const listeningPlayAgain = document.getElementById('listening-play-again');
 const testGameStartButton = document.getElementById('test-game-start-btn');
-const testGame = document.getElementById('test-game');
-const testResults = document.getElementById('test-results');
-const testProgress = document.getElementById('test-progress');
-const testProgressBar = document.getElementById('test-progress-bar');
-const testMeaning = document.getElementById('test-meaning');
-const testFeedback = document.getElementById('test-feedback');
-const testNext = document.getElementById('test-next');
-const testAnswer = document.getElementById('test-answer');
-const testSubmit = document.getElementById('test-submit');
-const testResultsTitle = document.getElementById('test-results-title');
-const testResultsScore = document.getElementById('test-results-score');
-const testResultsMistakes = document.getElementById('test-results-mistakes');
-const testRetryButton = document.getElementById('test-retry-btn');
-const testRestartButton = document.getElementById('test-restart-btn');
 const lmatchGameStartButton = document.getElementById('lmatch-game-start-btn');
 const lmatchGame = document.getElementById('lmatch-game');
 const lmatchResults = document.getElementById('lmatch-results');
@@ -197,7 +183,6 @@ let smashTimerId = null;
 let smashState = null;
 let listeningState = null;
 let listeningRound = null;
-let testState = null;
 let lmatchState = null;
 let lmatchHeard = false;
 let lmatchTarget = null;
@@ -205,7 +190,6 @@ let lmatchWrong = 0;
 let lmatchActiveSeconds = 0;
 let lmatchRoundStartedAt = 0;
 let lmatchTimerId = null;
-let testAnswered = false;
 let smashActiveSeconds = 0;
 let flashState = null;
 let activeGame = null;
@@ -323,7 +307,17 @@ function readContextProgress() {
   }
 }
 
+// The Long Test runs on exactly the same code as the context game; it just hides the example sentence.
+// Its progress is kept in the per-game state (on this device) instead of the synced context progress.
+function isLongTest() {
+  return activeGame === 'longtest';
+}
+
 function saveContextProgress() {
+  if (isLongTest()) {
+    saveGameState('longtest', contextProgress);
+    return;
+  }
   localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify({
     ...readContextProgress(),
     [currentSetId]: contextProgress,
@@ -1770,7 +1764,7 @@ function renderGameOptions() {
   if (lmatch && Array.isArray(lmatch.queue) && !lmatch.finished && lmatch.roundIndex > 0) resumable.add('lmatch');
 
   const longTest = readGameState('longtest');
-  if (longTest && Array.isArray(longTest.queue) && !longTest.finished && longTest.position > 0) resumable.add('longtest');
+  if (longTest && Array.isArray(longTest.queue) && !longTest.complete && longTest.position > 0) resumable.add('longtest');
 
   document.querySelectorAll('[data-progress]').forEach((element) => {
     element.textContent = resumable.has(element.dataset.progress) ? 'Resume' : '';
@@ -1783,7 +1777,7 @@ function restartActiveGame() {
 
   if (activeGame === 'flashcards') {
     restartFlashcards();
-  } else if (activeGame === 'context') {
+  } else if (activeGame === 'context' || activeGame === 'longtest') {
     contextProgress = buildContextProgress(null);
     contextQueue = contextProgress.queue;
     saveContextProgress();
@@ -1796,8 +1790,6 @@ function restartActiveGame() {
     startSmashGame(true);
   } else if (activeGame === 'listening') {
     startListeningGame(true);
-  } else if (activeGame === 'longtest') {
-    startLongTest(true);
   } else if (activeGame === 'lmatch') {
     startListeningMatch(true);
   }
@@ -1914,7 +1906,8 @@ function renderContextGameCard() {
   currentIndex = currentCards.findIndex((candidate) => candidate.id === card.id);
 
   contextGameMeaning.textContent = card.back || 'Translate the word from context';
-  contextGamePhrase.textContent = card.phrase || `(${card.front})`;
+  contextGamePhrase.textContent = isLongTest() ? '' : (card.phrase || `(${card.front})`);
+  contextGamePhrase.classList.toggle('hidden', isLongTest());
   const mistakeCount = contextProgress?.mistakes?.[card.id]?.count || 0;
   contextGameRetry.classList.toggle('hidden', mistakeCount === 0);
   contextGameAnswer.value = '';
@@ -1923,7 +1916,7 @@ function renderContextGameCard() {
   contextGameNext.classList.add('hidden');
 }
 
-function startContextWritingGame() {
+function startContextWritingGame(mode = 'context') {
   if (!currentCards.length) return;
   hideListeningViews();
   studyPanel.classList.add('context-writing-active');
@@ -1944,8 +1937,10 @@ function startContextWritingGame() {
   if (smashResults) smashResults.classList.add('hidden');
   if (contextGameEnd) contextGameEnd.classList.remove('hidden');
   if (contextResults) contextResults.classList.add('hidden');
-  activeGame = 'context';
-  const savedProgress = readContextProgress()[currentSetId];
+  activeGame = mode === 'longtest' ? 'longtest' : 'context';
+  const contextKicker = document.getElementById('context-game-kicker');
+  if (contextKicker) contextKicker.textContent = isLongTest() ? 'Long Test: write the Ukrainian word' : 'Write the word from the context';
+  const savedProgress = isLongTest() ? readGameState('longtest') : readContextProgress()[currentSetId];
   contextProgress = buildContextProgress(savedProgress);
   contextQueue = contextProgress.queue;
   currentIndex = 0;
@@ -2426,164 +2421,12 @@ async function startListeningGame(forceNew = false) {
   renderListeningRound();
 }
 
-// ---------------- Long test ----------------
-// Every word in the set, one at a time: you see the English meaning and type the Ukrainian word.
-function normalizeTestAnswer(value) {
-  return normalizeAnswer(String(value || '').normalize('NFC').replace(/́/g, '').replace(/[’ʼ`´‘]/g, "'"));
-}
-
-// A word saved as "дякую / спасибі" is accepted with either form (or the whole text).
-function testAcceptedAnswers(card) {
-  const whole = normalizeTestAnswer(card.front);
-  const parts = String(card.front || '').split(/\s*[\/;,]\s*/).map(normalizeTestAnswer).filter(Boolean);
-  return [...new Set([whole, ...parts])];
-}
-
-function newTestState(onlyKeys) {
-  const keys = onlyKeys || [...new Set(currentCards.map(cardKey))];
-  return { queue: shuffledCopy(keys), position: 0, results: {}, round: 1, finished: false };
-}
-
-function loadTestState() {
-  const saved = readGameState('longtest');
-  if (!saved || saved.finished || !Array.isArray(saved.queue)) return null;
-  const validKeys = new Set(currentCards.map(cardKey));
-  const queue = saved.queue.filter((key) => validKeys.has(key));
-  if (!queue.length || (saved.position || 0) >= queue.length) return null;
-  return { ...saved, queue };
-}
-
-function saveTestState() {
-  saveGameState('longtest', testState);
-}
-
-function getTestCard() {
-  const key = testState.queue[testState.position];
-  return currentCards.find((card) => cardKey(card) === key) || null;
-}
-
-function renderTestCard() {
-  const card = getTestCard();
-  if (!card) {
-    finishLongTest();
-    return;
-  }
-  testAnswered = false;
-  const total = testState.queue.length;
-  testProgress.textContent = `Word ${testState.position + 1} of ${total}${testState.round > 1 ? ` · practice round ${testState.round}` : ''}`;
-  testProgressBar.style.width = `${(testState.position / total) * 100}%`;
-  testMeaning.textContent = card.back || '(no meaning saved)';
-  testFeedback.textContent = '';
-  testFeedback.className = 'status';
-  testNext.classList.add('hidden');
-  testAnswer.value = '';
-  testAnswer.readOnly = false;
-  testSubmit.disabled = false;
-  testAnswer.focus({ preventScroll: true });
-}
-
-function checkTestAnswer() {
-  if (testAnswered) {
-    advanceLongTest();
-    return;
-  }
-  const card = getTestCard();
-  if (!card || !testAnswer.value.trim()) return;
-
-  const isCorrect = testAcceptedAnswers(card).includes(normalizeTestAnswer(testAnswer.value));
-  testState.results[cardKey(card)] = isCorrect;
-  saveTestState();
-  testAnswered = true;
-  testAnswer.readOnly = true;
-  testFeedback.textContent = isCorrect ? 'Correct!' : `Not quite. The word is ${card.front}.`;
-  testFeedback.className = `status ${isCorrect ? 'success' : 'error'}`;
-  testNext.classList.remove('hidden');
-}
-
-function advanceLongTest() {
-  if (!testAnswered) return;
-  testState.position += 1;
-  if (testState.position >= testState.queue.length) {
-    finishLongTest();
-    return;
-  }
-  saveTestState();
-  renderTestCard();
-}
-
-function finishLongTest() {
-  testState.finished = true;
-  saveTestState();
-  const total = testState.queue.length;
-  const missedKeys = testState.queue.filter((key) => testState.results[key] === false);
-  const cardsByKey = new Map(currentCards.map((card) => [cardKey(card), card]));
-
-  testGame.classList.add('hidden');
-  testResults.classList.remove('hidden');
-  studyPanel.classList.remove('keyboard-visible');
-  testResultsTitle.textContent = missedKeys.length ? 'Test complete' : 'Perfect score! 🎉';
-  testResultsScore.textContent = `${total - missedKeys.length} of ${total} correct.`;
-  testResultsMistakes.innerHTML = missedKeys.length
-    ? `<strong>Words to practice</strong>${missedKeys.map((key) => cardsByKey.get(key)).filter(Boolean).map((card) => `<span>${escapeHtml(card.back)} - ${escapeHtml(card.front)}</span>`).join('')}`
-    : '<span>No mistakes.</span>';
-  testRetryButton.classList.toggle('hidden', missedKeys.length === 0);
-  testRetryButton.textContent = `Practice ${missedKeys.length} missed ${missedKeys.length === 1 ? 'word' : 'words'}`;
-  testRetryButton.dataset.keys = JSON.stringify(missedKeys);
-}
-
 function hideTestViews() {
   window.clearInterval(lmatchTimerId);
   if (lmatchGame) lmatchGame.classList.add('hidden');
   if (lmatchResults) lmatchResults.classList.add('hidden');
   if (lmatchGameStartButton) lmatchGameStartButton.classList.add('hidden');
-  if (testGame) testGame.classList.add('hidden');
-  if (testResults) testResults.classList.add('hidden');
   if (testGameStartButton) testGameStartButton.classList.add('hidden');
-}
-
-function startLongTest(forceNew = false, onlyKeys = null, round = 1) {
-  if (!currentCards.length) return;
-  activeGame = 'longtest';
-  window.clearInterval(smashTimerId);
-  hideListeningViews();
-
-  app.classList.add('hidden');
-  studyPanel.classList.remove('hidden');
-  studyPanel.classList.add('context-writing-active');
-  studyPanel.classList.remove('keyboard-visible');
-  contextInitialViewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-  if (tabBar) tabBar.classList.add('hidden');
-  if (navBackButton) navBackButton.classList.remove('hidden');
-  if (studyGameOptions) studyGameOptions.classList.add('hidden');
-  if (setReviewList) setReviewList.classList.add('hidden');
-  if (beginStudyButton) beginStudyButton.classList.add('hidden');
-  if (contextGameStartButton) contextGameStartButton.classList.add('hidden');
-  if (conjugationGameStartButton) conjugationGameStartButton.classList.add('hidden');
-  if (smashGameStartButton) smashGameStartButton.classList.add('hidden');
-  if (studySetHeaderButton) studySetHeaderButton.classList.add('hidden');
-  if (studySettingsButton) studySettingsButton.classList.remove('hidden');
-  if (smashLanguageToggle) smashLanguageToggle.classList.add('hidden');
-  if (contextGameEnd) contextGameEnd.classList.add('hidden');
-  if (studyTitle) studyTitle.classList.add('hidden');
-  if (flashcard) flashcard.classList.add('hidden');
-  if (studyActions) studyActions.classList.add('hidden');
-  if (studyFooter) studyFooter.classList.add('hidden');
-  if (contextGame) contextGame.classList.add('hidden');
-  if (contextResults) contextResults.classList.add('hidden');
-  if (conjugationGame) conjugationGame.classList.add('hidden');
-  if (smashGame) smashGame.classList.add('hidden');
-  if (smashResults) smashResults.classList.add('hidden');
-  testResults.classList.add('hidden');
-  testGame.classList.remove('hidden');
-
-  if (onlyKeys) {
-    testState = newTestState(onlyKeys);
-    testState.round = round;
-  } else {
-    testState = (!forceNew && loadTestState()) || newTestState();
-  }
-  saveTestState();
-  renderTestCard();
 }
 
 // ---------------- Listening Match ----------------
@@ -3713,7 +3556,7 @@ if (beginStudyButton) {
 }
 
 if (contextGameStartButton) {
-  contextGameStartButton.addEventListener('click', startContextWritingGame);
+  contextGameStartButton.addEventListener('click', () => startContextWritingGame('context'));
 }
 
 if (conjugationGameStartButton) {
@@ -3740,31 +3583,7 @@ if (lmatchGameStartButton) lmatchGameStartButton.addEventListener('click', () =>
 if (lmatchPlayAgain) lmatchPlayAgain.addEventListener('click', () => startListeningMatch(true));
 if (lmatchPlay) lmatchPlay.addEventListener('click', playLmatchWord);
 if (lmatchGrid) lmatchGrid.addEventListener('click', handleLmatchChoice);
-if (testGameStartButton) testGameStartButton.addEventListener('click', () => startLongTest(false));
-if (testSubmit) testSubmit.addEventListener('click', checkTestAnswer);
-if (testNext) testNext.addEventListener('click', advanceLongTest);
-if (testRestartButton) testRestartButton.addEventListener('click', () => startLongTest(true));
-if (testRetryButton) {
-  testRetryButton.addEventListener('click', () => {
-    const keys = JSON.parse(testRetryButton.dataset.keys || '[]');
-    startLongTest(true, keys, (testState?.round || 1) + 1);
-  });
-}
-if (testAnswer) {
-  testAnswer.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      checkTestAnswer();
-    }
-  });
-  testAnswer.addEventListener('focus', () => {
-    updateContextKeyboardLayout();
-    window.setTimeout(updateContextKeyboardLayout, 250);
-  });
-  testAnswer.addEventListener('blur', () => {
-    if (!window.visualViewport) studyPanel.classList.remove('keyboard-visible');
-  });
-}
+if (testGameStartButton) testGameStartButton.addEventListener('click', () => startContextWritingGame('longtest'));
 if (listeningGameStartButton) listeningGameStartButton.addEventListener('click', () => startListeningGame(false));
 if (listeningPlayAgain) listeningPlayAgain.addEventListener('click', () => startListeningGame(true));
 if (listeningPlay) listeningPlay.addEventListener('click', playListeningSentence);

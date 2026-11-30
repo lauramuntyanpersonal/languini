@@ -8,11 +8,11 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Languini" />
     <title>Languini</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=20261130-2" />
-    <link rel="icon" href="./icon-192.png?v=20261130-2" type="image/png" sizes="192x192" />
-    <link rel="apple-touch-icon" href="./icon-192.png?v=20261130-2" sizes="192x192" type="image/png" />
-    <link rel="apple-touch-icon" href="./icon-512.png?v=20261130-2" sizes="512x512" type="image/png" />
-    <link rel="stylesheet" href="./style.css?v=20261130-2" />
+    <link rel="manifest" href="./manifest.webmanifest?v=20261130-3" />
+    <link rel="icon" href="./icon-192.png?v=20261130-3" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="./icon-192.png?v=20261130-3" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="./icon-512.png?v=20261130-3" sizes="512x512" type="image/png" />
+    <link rel="stylesheet" href="./style.css?v=20261130-3" />
   </head>
   <body>
     <div id="username-modal" class="username-modal hidden" aria-live="polite">
@@ -195,7 +195,7 @@
         </div>
 
         <div id="context-game" class="context-game hidden">
-          <p class="game-kicker">Write the word from the context</p>
+          <p id="context-game-kicker" class="game-kicker">Write the word from the context</p>
           <p id="context-game-retry" class="context-game-retry hidden">Try again</p>
           <h3 id="context-game-meaning"></h3>
           <p id="context-game-phrase" class="context-game-phrase"></p>
@@ -250,29 +250,6 @@
           <h3>You finished the game!</h3>
           <p id="listening-score"></p>
           <button id="listening-play-again" class="primary" type="button">Play again</button>
-        </div>
-
-        <div id="test-game" class="context-game test-game hidden">
-          <p class="game-kicker">Long Test</p>
-          <div class="smash-meta"><span id="test-progress">Word 1 of 1</span><span>English to Ukrainian</span></div>
-          <div class="progress-track" aria-hidden="true"><div id="test-progress-bar" class="progress-bar"></div></div>
-          <h3 id="test-meaning"></h3>
-          <p id="test-feedback" class="status" aria-live="polite"></p>
-          <button id="test-next" class="secondary hidden" type="button">Next word</button>
-          <label for="test-answer">Type the Ukrainian word</label>
-          <div class="context-answer-row">
-            <input id="test-answer" type="text" lang="uk-UA" inputmode="text" autocomplete="off" autocapitalize="none" autocorrect="off" />
-            <button id="test-submit" class="context-submit-button" type="button" aria-label="Check answer" title="Check answer">→</button>
-          </div>
-        </div>
-
-        <div id="test-results" class="context-results hidden">
-          <p class="game-kicker">Long Test</p>
-          <h3 id="test-results-title">Test complete</h3>
-          <p id="test-results-score"></p>
-          <div id="test-results-mistakes" class="context-results-mistakes"></div>
-          <button id="test-retry-btn" class="primary hidden" type="button"></button>
-          <button id="test-restart-btn" class="secondary" type="button">Start over</button>
         </div>
 
         <div id="lmatch-game" class="smash-game lmatch-game hidden">
@@ -432,6 +409,6 @@
         });
       }
     </script>
-    <script src="./app.js?v=20261130-2"></script>
+    <script src="./app.js?v=20261130-3"></script>
   </body>
 </html>

@@ -1624,3 +1624,65 @@ button.mini {
   z-index: 2;
   margin: 0;
 }
+
+/* Set editor */
+.set-edit-button {
+  justify-self: start;
+}
+
+.set-editor {
+  display: grid;
+  gap: 10px;
+}
+
+.set-editor h4 {
+  margin: 8px 0 0;
+}
+
+.set-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.set-editor-members,
+.set-editor-addlist {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.set-editor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-alt);
+}
+
+.set-editor-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.set-editor-row input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+}
+
+.set-editor-row button.danger {
+  color: var(--danger);
+  flex: 0 0 auto;
+}
+
+.set-editor-addlist .set-editor-row {
+  justify-content: flex-start;
+  cursor: pointer;
+}

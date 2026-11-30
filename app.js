@@ -1616,6 +1616,7 @@ function openSet(setId) {
   currentSetId = setId;
   currentIndex = 0;
   flipped = false;
+  setEditMode = false;
   currentCards = set.cards || [];
   prioritizeWordAudio(currentCards);
   app.classList.add('hidden');
@@ -1635,6 +1636,7 @@ function openSet(setId) {
 
 function showMainView() {
   activeGame = null;
+  setEditMode = false;
   hideListeningViews();
   window.clearInterval(smashTimerId);
   studyPanel.classList.add('hidden');
@@ -1669,21 +1671,133 @@ function showMainView() {
   currentCards = [];
 }
 
+let setEditMode = false;
+let setEditSelection = new Set();
+let setEditSearch = '';
+
+function clearSetProgress() {
+  ['flashcards', 'smash', 'lmatch', 'listening', 'longtest'].forEach((game) => clearGameState(game));
+  const all = readContextProgress();
+  if (all[currentSetId]) {
+    delete all[currentSetId];
+    localStorage.setItem(getScopedKey(CONTEXT_PROGRESS_KEY), JSON.stringify(all));
+  }
+}
+
+function getCurrentSet() {
+  return readSets().find((set) => set.id === currentSetId) || null;
+}
+
+function removeWordFromSet(key) {
+  const sets = readSets();
+  const set = sets.find((entry) => entry.id === currentSetId);
+  if (!set) return;
+  set.cards = (Array.isArray(set.cards) ? set.cards : []).filter((card) => getWordKey(card) !== key);
+  saveSets(sets);
+  currentCards = set.cards;
+  renderSetList();
+}
+
+function addWordsToSet(keys) {
+  const sets = readSets();
+  const set = sets.find((entry) => entry.id === currentSetId);
+  if (!set || !keys.length) return 0;
+  const bank = readWordBank();
+  const have = new Set((set.cards || []).map(getWordKey));
+  let added = 0;
+  keys.forEach((key) => {
+    const word = bank.find((entry) => getWordKey(entry) === key);
+    if (word && !have.has(key)) {
+      set.cards = [...(set.cards || []), { ...word }];
+      have.add(key);
+      added += 1;
+    }
+  });
+  if (!added) return 0;
+  saveSets(sets);
+  currentCards = set.cards;
+  // The saved game progress was built for the old list of words, so it starts fresh.
+  clearSetProgress();
+  renderSetList();
+  return added;
+}
+
+function renderSetAddList() {
+  const list = document.getElementById('set-editor-addlist');
+  if (!list) return;
+  const inSet = new Set(currentCards.map(getWordKey));
+  const needle = setEditSearch.trim().toLocaleLowerCase();
+  const candidates = [...readWordBank()].reverse().filter((word) => {
+    if (inSet.has(getWordKey(word))) return false;
+    if (!needle) return true;
+    return `${word.front} ${word.back}`.toLocaleLowerCase().includes(needle);
+  });
+  const shown = candidates.slice(0, 100);
+  list.innerHTML = shown.length
+    ? shown.map((word) => {
+      const key = getWordKey(word);
+      return `<label class="set-editor-row"><input type="checkbox" data-add-key="${escapeHtml(key)}"${setEditSelection.has(key) ? ' checked' : ''} /><span><strong>${escapeHtml(word.front)}</strong> – ${escapeHtml(word.back)}</span></label>`;
+    }).join('') + (candidates.length > shown.length ? `<p class="helper-text compact">Showing 100 of ${candidates.length}. Search to find more.</p>` : '')
+    : `<p class="helper-text compact">${needle ? 'No matching words outside this set.' : 'Every word in your word bank is already in this set.'}</p>`;
+  updateSetAddButton();
+}
+
+// Only the button changes when you tick a word, so the list keeps its scroll position.
+function updateSetAddButton() {
+  const addButton = document.getElementById('set-editor-add-btn');
+  if (!addButton) return;
+  addButton.disabled = setEditSelection.size === 0;
+  addButton.textContent = setEditSelection.size ? `Add selected (${setEditSelection.size})` : 'Add selected';
+}
+
+function renderSetEditor() {
+  setReviewList.innerHTML = `
+    <div class="set-editor">
+      <div class="set-editor-header">
+        <strong>Edit set</strong>
+        <button id="set-edit-done" class="primary mini" type="button">Done</button>
+      </div>
+      <h4>In this set (${currentCards.length})</h4>
+      <div class="set-editor-members">
+        ${currentCards.map((card) => `<div class="set-editor-row"><span><strong>${escapeHtml(card.front || 'Untitled word')}</strong> – ${escapeHtml(card.back || card.phrase || card.note || 'No definition yet')}</span><button type="button" class="ghost mini danger" data-remove-key="${escapeHtml(getWordKey(card))}">Remove</button></div>`).join('') || '<p class="helper-text compact">This set has no words yet.</p>'}
+      </div>
+      <h4>Add words from your word bank</h4>
+      <input id="set-editor-search" type="text" placeholder="Search your words" value="${escapeHtml(setEditSearch)}" autocomplete="off" autocapitalize="none" autocorrect="off" />
+      <div id="set-editor-addlist" class="set-editor-addlist"></div>
+      <button id="set-editor-add-btn" class="primary" type="button" disabled>Add selected</button>
+    </div>`;
+  renderSetAddList();
+}
+
 function renderSetReviewList() {
-  if (!setReviewList || !currentCards.length) {
-    if (setReviewList) setReviewList.innerHTML = '<p class="empty-state">No cards in this set yet.</p>';
+  if (!setReviewList) return;
+  if (setEditMode) {
+    renderSetEditor();
     return;
   }
 
-  setReviewList.innerHTML = currentCards
+  const editButton = '<button id="set-edit-button" class="ghost mini set-edit-button" type="button">Edit words</button>';
+  if (!currentCards.length) {
+    setReviewList.innerHTML = `${editButton}<p class="empty-state">No cards in this set yet.</p>`;
+    return;
+  }
+
+  setReviewList.innerHTML = editButton + currentCards
     .map((card, index) => `
       <div class="review-item">
-        <strong>${index + 1}. ${card.front || 'Untitled word'}</strong>
-        <small>${card.back || card.phrase || card.note || 'No definition yet'}</small>
-        ${card.phrase ? `<small>Phrase: ${card.phrase}</small>` : ''}
+        <strong>${index + 1}. ${escapeHtml(card.front || 'Untitled word')}</strong>
+        <small>${escapeHtml(card.back || card.phrase || card.note || 'No definition yet')}</small>
+        ${card.phrase ? `<small>Phrase: ${escapeHtml(card.phrase)}</small>` : ''}
       </div>
     `)
     .join('');
+}
+
+function setSetEditMode(enabled) {
+  setEditMode = enabled;
+  setEditSelection = new Set();
+  setEditSearch = '';
+  renderSetReviewList();
 }
 
 function showSetReviewMode() {
@@ -1797,6 +1911,7 @@ function restartActiveGame() {
 
 function showStudyOptions() {
   activeGame = null;
+  setEditMode = false;
   hideListeningViews();
   if (listeningGameStartButton) listeningGameStartButton.classList.remove('hidden');
   if (testGameStartButton) testGameStartButton.classList.remove('hidden');
@@ -3751,6 +3866,41 @@ if (studySettingsButton && studySettingsMenu) {
 
 if (restartGameButton) {
   restartGameButton.addEventListener('click', restartActiveGame);
+}
+
+if (setReviewList) {
+  setReviewList.addEventListener('click', (event) => {
+    if (event.target.closest('#set-edit-button')) {
+      setSetEditMode(true);
+    } else if (event.target.closest('#set-edit-done')) {
+      setSetEditMode(false);
+    } else if (event.target.closest('[data-remove-key]')) {
+      removeWordFromSet(event.target.closest('[data-remove-key]').dataset.removeKey);
+      renderSetEditor();
+    } else if (event.target.closest('#set-editor-add-btn')) {
+      const added = addWordsToSet([...setEditSelection]);
+      setEditSelection = new Set();
+      renderSetEditor();
+      if (added) {
+        const note = document.createElement('p');
+        note.className = 'helper-text compact';
+        note.textContent = `${added} ${added === 1 ? 'word' : 'words'} added. Saved game progress for this set was reset.`;
+        setReviewList.querySelector('.set-editor-header')?.after(note);
+      }
+    }
+  });
+  setReviewList.addEventListener('change', (event) => {
+    const box = event.target.closest('[data-add-key]');
+    if (!box) return;
+    if (box.checked) setEditSelection.add(box.dataset.addKey);
+    else setEditSelection.delete(box.dataset.addKey);
+    updateSetAddButton();
+  });
+  setReviewList.addEventListener('input', (event) => {
+    if (event.target.id !== 'set-editor-search') return;
+    setEditSearch = event.target.value;
+    renderSetAddList();
+  });
 }
 
 

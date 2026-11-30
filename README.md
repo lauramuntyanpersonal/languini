@@ -30,7 +30,7 @@ A mobile-friendly web app for learning Ukrainian vocabulary. Upload a word list,
 ## What it does
 
 - **Words tab:** every word you have uploaded, sortable, with manual add, edit and delete. Swipe a word left to reveal **Edit** and **Delete**. Edit changes its meaning, example sentence, sentence translation or note (for example noun, pronoun or verb), and the change also applies to every set that contains the word. Or tap **Select** to tick several words (or **Select all**) and delete them together.
-- **Sets tab:** groups of words you study together. Sets can be built by hand or by splitting the word bank into chunks.
+- **Sets tab:** groups of words you study together. Sets can be built by hand or by splitting the word bank into chunks. Open a set and tap **Edit words** to remove words from it (they stay in your word bank) or add words from the word bank, with a search box and tick boxes. Adding words restarts the saved game progress for that set, since it was built for the old list.
 - **Upload tab:** import a CSV or JSON file, choose which rows to keep, and turn them into a set.
 - **Study mode:** flip flashcards, with audio pronunciation (a Gemini AI voice for Ukrainian, the device voice for English). Use **Previous** and **Next** to move through the cards.
 - **Games:** word writing, an AI-generated fill-in-the-blanks paragraph, and a timed word-matching game.

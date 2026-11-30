@@ -1577,3 +1577,15 @@ button.mini {
   border-color: var(--danger);
   background: #fdeceb;
 }
+
+.listening-translation {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--panel-alt);
+  color: var(--text);
+}
+
+.listening-translation.hidden {
+  display: none;
+}

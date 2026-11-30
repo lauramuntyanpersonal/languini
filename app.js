@@ -7,6 +7,7 @@ const SMASH_HIGH_SCORE_KEY = 'ukrainian-flashcards-smash-high-score-v1';
 const SMASH_SCORES_KEY = 'ukrainian-flashcards-smash-scores-v1';
 const GAME_STATE_KEY = 'ukrainian-flashcards-game-state-v1';
 const CONJUGATION_HISTORY_KEY = 'ukrainian-flashcards-conjugation-history-v1';
+const SENTENCE_TRANSLATIONS_KEY = 'ukrainian-flashcards-sentence-translations-v1';
 
 const demoSets = [];
 
@@ -81,6 +82,7 @@ const listeningPlay = document.getElementById('listening-play');
 const listeningAnswer = document.getElementById('listening-answer');
 const listeningBank = document.getElementById('listening-bank');
 const listeningFeedback = document.getElementById('listening-feedback');
+const listeningTranslation = document.getElementById('listening-translation');
 const listeningClear = document.getElementById('listening-clear');
 const listeningCheck = document.getElementById('listening-check');
 const listeningNext = document.getElementById('listening-next');
@@ -2205,10 +2207,33 @@ function renderListeningRound() {
   listeningRoundLabel.textContent = `Sentence ${listeningState.roundIndex + 1} of ${listeningState.sentences.length}`;
   listeningFeedback.textContent = '';
   listeningFeedback.className = 'status';
+  listeningTranslation.classList.add('hidden');
+  listeningTranslation.textContent = '';
   listeningNext.classList.add('hidden');
   drawListeningRound();
   // Start loading the sound now so it is ready when you tap play.
   downloadAndCacheClip(audioText(sentence)).catch(() => {});
+}
+
+// After a sentence is done, reveal what it means. Each translation is requested once and then kept.
+async function showListeningTranslation(round) {
+  const sentence = round.sentence;
+  const saved = readScopedObject(SENTENCE_TRANSLATIONS_KEY);
+  listeningTranslation.classList.remove('hidden');
+  if (saved[sentence]) {
+    listeningTranslation.textContent = saved[sentence];
+    return;
+  }
+
+  listeningTranslation.textContent = 'Translating...';
+  try {
+    const translation = await requestConjugationTranslation(sentence);
+    saved[sentence] = translation;
+    localStorage.setItem(getScopedKey(SENTENCE_TRANSLATIONS_KEY), JSON.stringify(saved));
+    if (listeningRound === round) listeningTranslation.textContent = translation;
+  } catch (error) {
+    if (listeningRound === round) listeningTranslation.textContent = 'The English translation could not be loaded.';
+  }
 }
 
 function playListeningSentence() {
@@ -2258,7 +2283,10 @@ function checkListeningAnswer() {
     listeningFeedback.className = 'status error';
   }
 
-  if (listeningRound.finished) listeningNext.classList.remove('hidden');
+  if (listeningRound.finished) {
+    listeningNext.classList.remove('hidden');
+    showListeningTranslation(listeningRound);
+  }
   drawListeningRound();
 }
 
@@ -2319,6 +2347,7 @@ async function startListeningGame(forceNew = false) {
     listeningCheck.disabled = true;
     listeningClear.disabled = true;
     listeningNext.classList.add('hidden');
+    listeningTranslation.classList.add('hidden');
     listeningFeedback.textContent = 'Getting sentences...';
     listeningFeedback.className = 'status';
     listeningState = await newListeningState();

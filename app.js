@@ -1905,6 +1905,12 @@ function renderContextGameCard() {
 
   currentIndex = currentCards.findIndex((candidate) => candidate.id === card.id);
 
+  const contextProgressLabel = document.getElementById('context-game-progress');
+  if (contextProgressLabel) {
+    contextProgressLabel.textContent = isLongTest()
+      ? `${Math.min((contextProgress.position || 0) + 1, contextQueue.length)} / ${contextQueue.length}`
+      : '';
+  }
   contextGameMeaning.textContent = card.back || 'Translate the word from context';
   // The Long Test keeps the example sentence box (so the screen and keyboard layout are identical to the
   // context game) but shows a prompt there instead of the sentence.

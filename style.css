@@ -1589,3 +1589,17 @@ button.mini {
 .listening-translation.hidden {
   display: none;
 }
+
+/* Long Test progress, shown in the top corner of the card so it does not change the layout */
+#context-game {
+  position: relative;
+}
+
+.context-game-progress {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}

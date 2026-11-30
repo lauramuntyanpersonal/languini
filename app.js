@@ -1906,8 +1906,11 @@ function renderContextGameCard() {
   currentIndex = currentCards.findIndex((candidate) => candidate.id === card.id);
 
   contextGameMeaning.textContent = card.back || 'Translate the word from context';
-  contextGamePhrase.textContent = isLongTest() ? '' : (card.phrase || `(${card.front})`);
-  contextGamePhrase.classList.toggle('hidden', isLongTest());
+  // The Long Test keeps the example sentence box (so the screen and keyboard layout are identical to the
+  // context game) but shows a prompt there instead of the sentence.
+  contextGamePhrase.textContent = isLongTest()
+    ? 'Write the Ukrainian word for this meaning.'
+    : (card.phrase || `(${card.front})`);
   const mistakeCount = contextProgress?.mistakes?.[card.id]?.count || 0;
   contextGameRetry.classList.toggle('hidden', mistakeCount === 0);
   contextGameAnswer.value = '';
@@ -1939,7 +1942,7 @@ function startContextWritingGame(mode = 'context') {
   if (contextResults) contextResults.classList.add('hidden');
   activeGame = mode === 'longtest' ? 'longtest' : 'context';
   const contextKicker = document.getElementById('context-game-kicker');
-  if (contextKicker) contextKicker.textContent = isLongTest() ? 'Long Test: write the Ukrainian word' : 'Write the word from the context';
+  if (contextKicker) contextKicker.textContent = isLongTest() ? 'Long Test: write the word' : 'Write the word from the context';
   const savedProgress = isLongTest() ? readGameState('longtest') : readContextProgress()[currentSetId];
   contextProgress = buildContextProgress(savedProgress);
   contextQueue = contextProgress.queue;
